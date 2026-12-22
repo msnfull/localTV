@@ -1,0 +1,112 @@
+package com.example.core
+
+import android.net.Uri
+import androidx.compose.runtime.Immutable
+
+enum class SortMode(val label: String) {
+    NATURAL("自然排序"),
+    NAME("名称排序"),
+    RECENT("最近修改"),
+    PROGRESS("观看进度"),
+}
+
+enum class ViewMode(val label: String) {
+    GRID("网格"),
+    LIST("列表"),
+}
+
+enum class ThumbMode(val label: String, val description: String) {
+    SMART("智能避黑帧", "在 22% / 38% / 55% / 72% 采样，自动跳过片头黑屏与纯色过渡"),
+    FAST("快速单帧", "仅采样 25% 位置帧，老旧电视盒子解码更快"),
+}
+
+enum class AspectMode(val label: String) {
+    FIT("适应屏幕"),
+    ZOOM("裁切铺满"),
+    FILL("拉伸铺满"),
+}
+
+@Immutable
+data class SavedSource(
+    val uriString: String,
+    val displayName: String,
+    val isSafTree: Boolean,
+    val addedAt: Long = System.currentTimeMillis(),
+) {
+    val uri: Uri get() = Uri.parse(uriString)
+}
+
+@Immutable
+data class MediaEntry(
+    val key: String,
+    val name: String,
+    val uriString: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long = 0L,
+    val lastModified: Long = 0L,
+    val extension: String = "",
+    val isAppStorageRoot: Boolean = false,
+    val isSafRoot: Boolean = false,
+    val subtitleUris: List<SubtitleEntry> = emptyList(),
+    val matchedSubtitleKey: String? = null,
+) {
+    val uri: Uri get() = Uri.parse(uriString)
+}
+
+@Immutable
+data class SubtitleEntry(
+    val key: String,
+    val name: String,
+    val uriString: String,
+    val extension: String,
+) {
+    val uri: Uri get() = Uri.parse(uriString)
+}
+
+@Immutable
+data class PlaybackProgress(
+    val key: String,
+    val uriString: String,
+    val title: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val percent: Int,
+    val lastPlayedAt: Long,
+    val parentUriString: String? = null,
+    val sizeBytes: Long = 0L,
+    val lastModified: Long = 0L,
+)
+
+@Immutable
+data class ThumbMeta(
+    val durationMs: Long = 0L,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+@Immutable
+data class PlayerSettings(
+    val speed: Float = 1f,
+    val aspectMode: AspectMode = AspectMode.FIT,
+    val autoPlayNext: Boolean = true,
+    val subSizeSp: Int = 22,
+    val subBottomPercent: Int = 8,
+    val subBackdrop: Boolean = true,
+    val thumbMode: ThumbMode = ThumbMode.SMART,
+    val viewMode: ViewMode = ViewMode.GRID,
+    val sortMode: SortMode = SortMode.NATURAL,
+)
+
+@Immutable
+data class BreadcrumbItem(
+    val label: String,
+    val uriString: String?,
+)
+
+@Immutable
+data class PlayerSession(
+    val playlist: List<MediaEntry>,
+    val startIndex: Int,
+    val initialSeekMs: Long? = null,
+    val parentUriString: String? = null,
+)

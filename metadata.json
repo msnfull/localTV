@@ -1,0 +1,6 @@
+{
+  "name": "本地影院",
+  "description": "纯本地离线视频播放器，智能避开黑屏缩略图、夸克网盘风格选集与进度预览，支持遥控器与触控双模式",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
