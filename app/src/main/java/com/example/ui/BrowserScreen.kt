@@ -31,18 +31,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Sort
-import androidx.compose.material.icons.automirrored.outlined.ViewList
-import androidx.compose.material.icons.outlined.CreateNewFolder
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -71,7 +63,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,8 +79,8 @@ import com.example.core.extensionOf
 import com.example.core.formatTime
 import com.example.ui.components.FolderGridCard
 import com.example.ui.components.KeyframeStripDialog
+import com.example.ui.components.LocalIcons
 import com.example.ui.components.SettingsDialog
-import com.example.ui.components.SourceCard
 import com.example.ui.components.ThumbBadge
 import com.example.ui.components.TvActionDialog
 import com.example.ui.components.TvDialogAction
@@ -162,7 +153,7 @@ fun BrowserScreen(
                         Brush.verticalGradient(listOf(Color(0xFF141A24), CinemaBackground))
                     )
                     .statusBarsPadding()
-                    .padding(horizontal = 28.dp, vertical = 14.dp),
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -179,8 +170,8 @@ fun BrowserScreen(
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -188,47 +179,68 @@ fun BrowserScreen(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
 
-                    Column(modifier = Modifier.weight(1f).padding(start = 6.dp)) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
                             text = if (state.isAtRoot) stringResource(R.string.app_name)
                             else state.breadcrumbs.joinToString(" / ") { it.label },
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (state.isAtRoot) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                shape = RoundedCornerShape(6.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Shield,
-                                    contentDescription = null,
-                                    tint = WatchedGreen,
-                                    modifier = Modifier.size(12.dp),
-                                )
                                 Text(
-                                    text = "纯离线 TV 版 · 菜单/长按确认键看帧预览",
+                                    text = state.settings.thumbMode.label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = WatchedGreen,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
                             }
+                            Icon(
+                                imageVector = LocalIcons.Shield,
+                                contentDescription = null,
+                                tint = WatchedGreen,
+                                modifier = Modifier.size(12.dp),
+                            )
                         } else {
                             Text(
-                                text = "${state.folderCount} 文件夹 · ${state.videoCount} 视频 · 菜单键看帧预览",
+                                text = "${state.folderCount} 目录 · ${state.videoCount} 视频",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
                             )
                         }
                     }
 
-                    if (!state.isAtRoot) {
+                    if (state.isAtRoot) {
+                        TvHeaderChip(
+                            icon = LocalIcons.CreateNewFolder,
+                            label = "添加文件夹",
+                            primary = true,
+                            onClick = onAddFolder,
+                            modifier = Modifier.testTag("add_folder_button"),
+                        )
+                        TvHeaderChip(
+                            icon = LocalIcons.VideoLibrary,
+                            label = "选视频",
+                            onClick = onPickVideo,
+                            modifier = Modifier.testTag("pick_video_button"),
+                        )
+                    } else {
                         TvHeaderChip(
                             icon = Icons.Outlined.Search,
                             label = "筛选",
@@ -236,14 +248,14 @@ fun BrowserScreen(
                             modifier = Modifier.testTag("search_toggle_button"),
                         )
                         TvHeaderChip(
-                            icon = if (state.settings.viewMode == ViewMode.GRID) Icons.AutoMirrored.Outlined.ViewList
-                            else Icons.Outlined.GridView,
+                            icon = if (state.settings.viewMode == ViewMode.GRID) LocalIcons.ViewList
+                            else LocalIcons.GridView,
                             label = if (state.settings.viewMode == ViewMode.GRID) "列表" else "网格",
                             onClick = onToggleViewMode,
                             modifier = Modifier.testTag("view_mode_button"),
                         )
                         TvHeaderChip(
-                            icon = Icons.AutoMirrored.Outlined.Sort,
+                            icon = LocalIcons.Sort,
                             label = state.settings.sortMode.label,
                             onClick = { onSetShowSortDialog(true) },
                             modifier = Modifier.testTag("sort_mode_button"),
@@ -297,19 +309,13 @@ fun BrowserScreen(
                 maxWidth >= 560.dp -> 3
                 else -> 2
             }
-            val folderColumns = when {
-                maxWidth >= 840.dp -> 3
-                maxWidth >= 560.dp -> 2
-                else -> 1
-            }
 
             if (state.isAtRoot) {
                 HomeContent(
                     state = state,
-                    folderColumns = folderColumns,
+                    gridColumns = gridColumns,
                     thumbEngine = thumbEngine,
                     onAddFolder = onAddFolder,
-                    onPickVideo = onPickVideo,
                     onOpenSource = onOpenSource,
                     onMenuSource = { src -> onOpenContextMenu(ContextDialogTarget.FolderSource(src)) },
                     onPlayContinue = onPlayContinue,
@@ -336,7 +342,7 @@ fun BrowserScreen(
             actions = SortMode.entries.map { mode ->
                 TvDialogAction(
                     label = if (state.settings.sortMode == mode) "✓ ${mode.label}" else mode.label,
-                    icon = Icons.AutoMirrored.Outlined.Sort,
+                    icon = LocalIcons.Sort,
                     onClick = { onSelectSortMode(mode) },
                 )
             },
@@ -369,7 +375,7 @@ fun BrowserScreen(
                 subtitle = "文件夹管理",
                 actions = buildList {
                     add(
-                        TvDialogAction("打开文件夹", Icons.Outlined.FolderOpen) {
+                        TvDialogAction("打开文件夹", LocalIcons.FolderOpen) {
                             onOpenSource(src)
                         }
                     )
@@ -380,7 +386,7 @@ fun BrowserScreen(
                     )
                     if (src.isSafTree) {
                         add(
-                            TvDialogAction("移除此授权文件夹", Icons.Outlined.DeleteOutline, isDestructive = true) {
+                            TvDialogAction("移除此授权文件夹", Icons.Outlined.Delete, isDestructive = true) {
                                 onRemoveSource(src.uriString)
                             }
                         )
@@ -424,37 +430,48 @@ private fun TvHeaderChip(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    primary: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(9.dp)
+    val bgColor = when {
+        focused && primary -> Color(0xFFFFCA6B)
+        focused -> MaterialTheme.colorScheme.primary
+        primary -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val fgColor = if (focused || primary) MaterialTheme.colorScheme.onPrimary
+    else MaterialTheme.colorScheme.onBackground
+
     Surface(
         modifier = modifier
             .tvFocusable(
                 shape = shape,
-                focusedScale = 1.06f,
+                focusedScale = 1.05f,
                 onFocusStateChange = { focused = it },
                 onClick = onClick,
             )
             .clip(shape)
             .clickable(onClick = onClick),
         shape = shape,
-        color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        color = bgColor,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.size(16.dp),
+                tint = fgColor,
+                modifier = Modifier.size(15.dp),
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
+                color = fgColor,
+                maxLines = 1,
             )
         }
     }
@@ -463,10 +480,9 @@ private fun TvHeaderChip(
 @Composable
 private fun HomeContent(
     state: BrowserUiState,
-    folderColumns: Int,
+    gridColumns: Int,
     thumbEngine: ThumbnailEngine,
     onAddFolder: () -> Unit,
-    onPickVideo: () -> Unit,
     onOpenSource: (SavedSource) -> Unit,
     onMenuSource: (SavedSource) -> Unit,
     onPlayContinue: (PlaybackProgress) -> Unit,
@@ -474,8 +490,11 @@ private fun HomeContent(
 ) {
     val firstFocus = remember { FocusRequester() }
     val restoreFocus = remember { FocusRequester() }
+    val allSources = remember(state.savedSources, state.appSources) {
+        state.savedSources + state.appSources
+    }
 
-    LaunchedEffect(state.isAtRoot, state.lastFocusedKey) {
+    LaunchedEffect(state.isAtRoot, state.lastFocusedKey, state.continueWatching.size, allSources.size) {
         if (state.isAtRoot) {
             if (state.lastFocusedKey != null) {
                 runCatching { restoreFocus.requestFocus() }
@@ -486,247 +505,217 @@ private fun HomeContent(
         }
     }
 
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(folderColumns),
-        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            HeroBannerCard(
-                onAddFolder = onAddFolder,
-                onPickVideo = onPickVideo,
-                thumbModeLabel = state.settings.thumbMode.label,
-                primaryFocusRequester = if (state.continueWatching.isEmpty() && state.savedSources.isEmpty()) firstFocus else null,
+    Column(modifier = Modifier.fillMaxSize()) {
+        // 紧凑顶部横向文件夹选择条（低高度单行，支持海量文件夹左右滑动直选）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "文件夹",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-
-        if (state.continueWatching.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    Text(
-                        text = stringResource(R.string.continue_watching),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(bottom = 10.dp),
-                    )
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                    ) {
-                        itemsIndexed(state.continueWatching, key = { _, it -> it.key }) { idx, item ->
-                            val isRestore = item.key == state.lastFocusedKey
-                            ContinueWatchingCard(
-                                progress = item,
-                                thumbEngine = thumbEngine,
-                                thumbMode = state.settings.thumbMode,
-                                refreshVersion = state.thumbRefreshVersion,
-                                onClick = { onPlayContinue(item) },
-                                onMenuAction = { onRemoveContinue(item.key) },
-                                modifier = when {
-                                    isRestore -> Modifier.focusRequester(restoreFocus)
-                                    idx == 0 -> Modifier.focusRequester(firstFocus)
-                                    else -> Modifier
-                                },
-                            )
-                        }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                if (allSources.isEmpty()) {
+                    item(key = "empty_add_folder") {
+                        FolderStripChip(
+                            name = "点击添加视频文件夹",
+                            isExternal = false,
+                            onClick = onAddFolder,
+                            onMenuAction = null,
+                            modifier = if (state.continueWatching.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
+                        )
+                    }
+                } else {
+                    itemsIndexed(allSources, key = { _, it -> "src_${it.uriString}" }) { idx, src ->
+                        val isRestore = src.uriString == state.lastFocusedKey
+                        FolderStripChip(
+                            name = src.displayName,
+                            isExternal = !src.isSafTree,
+                            onClick = { onOpenSource(src) },
+                            onMenuAction = { onMenuSource(src) },
+                            modifier = when {
+                                isRestore -> Modifier.focusRequester(restoreFocus)
+                                idx == 0 && state.continueWatching.isEmpty() -> Modifier.focusRequester(firstFocus)
+                                else -> Modifier
+                            },
+                        )
                     }
                 }
             }
+            Text(
+                text = "${allSources.size} 个",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
 
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(
+        // 下方全部空间用于「继续观看」缩略图网格
+        if (state.continueWatching.isEmpty()) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .weight(1f)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = stringResource(R.string.folders_and_sources),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "${state.savedSources.size + state.appSources.size} 个来源 · 菜单键管理",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = LocalIcons.Movie,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "暂无观看记录",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "从上方选择文件夹开始播放，这里会自动保留续播进度",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-        }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(gridColumns),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.continue_watching),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(6.dp),
+                        ) {
+                            Text(
+                                text = if (state.settings.continueWatchingPerFolderOnly) "每文件夹最后播放" else "全部最近视频",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = "${state.continueWatching.size} 项 · 菜单/长按移除",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
 
-        itemsIndexed(state.savedSources, key = { _, it -> "saf_${it.uriString}" }) { idx, src ->
-            val isRestore = src.uriString == state.lastFocusedKey
-            SourceCard(
-                source = src,
-                onClick = { onOpenSource(src) },
-                onMenuAction = { onMenuSource(src) },
-                modifier = when {
-                    isRestore -> Modifier.focusRequester(restoreFocus)
-                    idx == 0 && state.continueWatching.isEmpty() -> Modifier.focusRequester(firstFocus)
-                    else -> Modifier
-                },
-            )
-        }
-
-        itemsIndexed(state.appSources, key = { _, it -> "app_${it.uriString}" }) { idx, src ->
-            val isRestore = src.uriString == state.lastFocusedKey
-            SourceCard(
-                source = src,
-                onClick = { onOpenSource(src) },
-                onMenuAction = { onMenuSource(src) },
-                modifier = if (isRestore) Modifier.focusRequester(restoreFocus)
-                else if (idx == 0 && state.savedSources.isEmpty() && state.continueWatching.isEmpty())
-                    Modifier.focusRequester(firstFocus)
-                else Modifier,
-            )
+                itemsIndexed(state.continueWatching, key = { _, it -> it.key }) { idx, item ->
+                    val isRestore = item.key == state.lastFocusedKey
+                    val folderLabel = remember(item.parentUriString, allSources) {
+                        extractFolderLabel(item.parentUriString, allSources)
+                    }
+                    ContinueWatchingCard(
+                        progress = item,
+                        folderLabel = folderLabel,
+                        thumbEngine = thumbEngine,
+                        thumbMode = state.settings.thumbMode,
+                        refreshVersion = state.thumbRefreshVersion,
+                        onClick = { onPlayContinue(item) },
+                        onMenuAction = { onRemoveContinue(item.key) },
+                        modifier = when {
+                            isRestore -> Modifier.focusRequester(restoreFocus)
+                            idx == 0 -> Modifier.focusRequester(firstFocus)
+                            else -> Modifier
+                        },
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun HeroBannerCard(
-    onAddFolder: () -> Unit,
-    onPickVideo: () -> Unit,
-    thumbModeLabel: String,
-    primaryFocusRequester: FocusRequester?,
+private fun FolderStripChip(
+    name: String,
+    isExternal: Boolean,
+    onClick: () -> Unit,
+    onMenuAction: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
-    val cardShape = RoundedCornerShape(22.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(cardShape)
-            .background(MaterialTheme.colorScheme.surface),
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        modifier = modifier
+            .tvFocusable(
+                shape = shape,
+                focusedScale = 1.04f,
+                onFocusStateChange = { focused = it },
+                onClick = onClick,
+                onMenuOrLongPress = onMenuAction,
+            )
+            .clip(shape)
+            .clickable(onClick = onClick)
+            .testTag("folder_strip_chip"),
+        shape = shape,
+        color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
     ) {
-        Image(
-            painter = painterResource(R.drawable.hero_cinema_banner),
-            contentDescription = stringResource(R.string.cd_hero_background),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize(),
-        )
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0.0f to Color(0xF20F131A),
-                        0.58f to Color(0xBA0F131A),
-                        1.0f to Color(0x330F131A),
-                    )
-                )
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 22.dp),
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Text(
-                    text = "缩略图引擎：$thumbModeLabel · 遥控器直达",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = stringResource(R.string.hero_title),
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground,
+            Icon(
+                imageVector = if (isExternal) LocalIcons.SdStorage else LocalIcons.Folder,
+                contentDescription = null,
+                tint = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(14.dp),
             )
-            Spacer(Modifier.height(4.dp))
             Text(
-                text = stringResource(R.string.hero_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = name,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(16.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                var addFocused by remember { mutableStateOf(false) }
-                val btnShape = RoundedCornerShape(12.dp)
-                Surface(
-                    modifier = Modifier
-                        .then(if (primaryFocusRequester != null) Modifier.focusRequester(primaryFocusRequester) else Modifier)
-                        .tvFocusable(
-                            shape = btnShape,
-                            focusedScale = 1.05f,
-                            onFocusStateChange = { addFocused = it },
-                            onClick = onAddFolder,
-                        )
-                        .clip(btnShape)
-                        .clickable(onClick = onAddFolder)
-                        .testTag("add_folder_button"),
-                    shape = btnShape,
-                    color = if (addFocused) Color(0xFFFFCA6B) else MaterialTheme.colorScheme.primary,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CreateNewFolder,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.action_add_folder),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    }
-                }
-
-                var pickFocused by remember { mutableStateOf(false) }
-                Surface(
-                    modifier = Modifier
-                        .tvFocusable(
-                            shape = btnShape,
-                            focusedScale = 1.05f,
-                            onFocusStateChange = { pickFocused = it },
-                            onClick = onPickVideo,
-                        )
-                        .clip(btnShape)
-                        .clickable(onClick = onPickVideo)
-                        .testTag("pick_video_button"),
-                    shape = btnShape,
-                    color = if (pickFocused) MaterialTheme.colorScheme.primary else Color(0x991E2634),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.VideoLibrary,
-                            contentDescription = null,
-                            tint = if (pickFocused) MaterialTheme.colorScheme.onPrimary else Color.White,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.action_pick_video),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (pickFocused) MaterialTheme.colorScheme.onPrimary else Color.White,
-                        )
-                    }
-                }
-            }
         }
     }
+}
+
+private fun extractFolderLabel(parentUriString: String?, sources: List<SavedSource>): String? {
+    if (parentUriString.isNullOrBlank()) return null
+    sources.firstOrNull { it.uriString == parentUriString }?.let { return it.displayName }
+    val decoded = runCatching { android.net.Uri.decode(parentUriString) }.getOrDefault(parentUriString)
+    val cleaned = decoded.substringAfterLast(':').trimEnd('/').substringAfterLast('/')
+    return cleaned.takeIf { it.isNotBlank() && it.length <= 24 }
 }
 
 @Composable
 private fun ContinueWatchingCard(
     progress: PlaybackProgress,
+    folderLabel: String?,
     thumbEngine: ThumbnailEngine,
     thumbMode: com.example.core.ThumbMode,
     refreshVersion: Int,
@@ -747,14 +736,14 @@ private fun ContinueWatchingCard(
     }
     val thumb = rememberVideoThumbnail(syntheticEntry, thumbEngine, thumbMode, refreshVersion)
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     Surface(
         modifier = modifier
-            .width(232.dp)
+            .fillMaxWidth()
             .tvFocusable(
                 shape = shape,
-                focusedScale = 1.055f,
+                focusedScale = 1.05f,
                 onFocusStateChange = { focused = it },
                 onClick = onClick,
                 onMenuOrLongPress = onMenuAction,
@@ -783,17 +772,25 @@ private fun ContinueWatchingCard(
                 } else {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Outlined.Movie,
+                            imageVector = LocalIcons.Movie,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                             modifier = Modifier.size(34.dp),
                         )
                     }
                 }
+                if (!folderLabel.isNullOrBlank()) {
+                    ThumbBadge(
+                        text = folderLabel,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp),
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(38.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(Color(0xA6000000)),
                     contentAlignment = Alignment.Center,
@@ -802,14 +799,14 @@ private fun ContinueWatchingCard(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                 }
                 ThumbBadge(
                     text = "续播 ${formatTime(progress.positionMs)}",
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(7.dp),
+                        .padding(6.dp),
                     contentColor = MaterialTheme.colorScheme.primary,
                 )
                 Box(
@@ -827,7 +824,7 @@ private fun ContinueWatchingCard(
                     )
                 }
             }
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) {
                 Text(
                     text = progress.title,
                     style = MaterialTheme.typography.titleMedium,
@@ -835,13 +832,14 @@ private fun ContinueWatchingCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (focused) {
-                    Text(
-                        text = "确认续播 · 菜单/长按移除记录",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = if (focused) "确认续播 · 菜单/长按移除记录"
+                    else if (progress.percent > 0) "已看 ${progress.percent}%"
+                    else "本地视频",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -895,7 +893,7 @@ private fun FolderContent(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(
-                    imageVector = Icons.Outlined.Movie,
+                    imageVector = LocalIcons.Movie,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.size(60.dp),

@@ -95,6 +95,7 @@ data class PlayerSettings(
     val thumbMode: ThumbMode = ThumbMode.SMART,
     val viewMode: ViewMode = ViewMode.GRID,
     val sortMode: SortMode = SortMode.NATURAL,
+    val continueWatchingPerFolderOnly: Boolean = true,
 )
 
 @Immutable

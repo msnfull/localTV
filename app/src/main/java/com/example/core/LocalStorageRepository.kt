@@ -407,11 +407,14 @@ class LocalStorageRepository(private val context: Context) {
         return result
     }
 
-    fun loadContinueWatching(limit: Int = 8): List<PlaybackProgress> =
-        loadAllProgressMap().values
-            .filter { it.positionMs >= 5_000L || it.percent > 0 }
-            .sortedByDescending { it.lastPlayedAt }
-            .take(limit)
+    fun loadContinueWatching(
+        perFolderOnly: Boolean = loadSettings().continueWatchingPerFolderOnly,
+        limit: Int = 16,
+    ): List<PlaybackProgress> = filterContinueWatching(
+        items = loadAllProgressMap().values,
+        perFolderOnly = perFolderOnly,
+        limit = limit,
+    )
 
     fun removeProgress(key: String) {
         progressPrefs.edit().remove("p:$key").apply()
@@ -445,6 +448,7 @@ class LocalStorageRepository(private val context: Context) {
         thumbMode = ThumbMode.entries.getOrElse(settingsPrefs.getInt("thumb_mode", 0)) { ThumbMode.SMART },
         viewMode = ViewMode.entries.getOrElse(settingsPrefs.getInt("view_mode", 0)) { ViewMode.GRID },
         sortMode = SortMode.entries.getOrElse(settingsPrefs.getInt("sort_mode", 0)) { SortMode.NATURAL },
+        continueWatchingPerFolderOnly = settingsPrefs.getBoolean("cw_per_folder", true),
     )
 
     fun saveSettings(s: PlayerSettings) {
@@ -458,6 +462,7 @@ class LocalStorageRepository(private val context: Context) {
             .putInt("thumb_mode", s.thumbMode.ordinal)
             .putInt("view_mode", s.viewMode.ordinal)
             .putInt("sort_mode", s.sortMode.ordinal)
+            .putBoolean("cw_per_folder", s.continueWatchingPerFolderOnly)
             .apply()
     }
 }

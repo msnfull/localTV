@@ -313,3 +313,27 @@ fun formatSeekDelta(targetMs: Long, originMs: Long): String {
     val diff = targetMs - originMs
     return (if (diff >= 0L) "+" else "-") + formatTime(abs(diff))
 }
+
+/** 过滤「继续观看」记录；默认每个文件夹只保留最后播放的那一个视频 */
+fun filterContinueWatching(
+    items: Collection<PlaybackProgress>,
+    perFolderOnly: Boolean,
+    limit: Int = 16,
+): List<PlaybackProgress> {
+    val sorted = items
+        .filter { it.positionMs >= 5_000L || it.percent > 0 }
+        .sortedByDescending { it.lastPlayedAt }
+    if (!perFolderOnly) return sorted.take(limit)
+
+    val seenFolders = mutableSetOf<String>()
+    val result = mutableListOf<PlaybackProgress>()
+    for (item in sorted) {
+        val folderKey = item.parentUriString?.takeIf { it.isNotBlank() }
+            ?: item.uriString.substringBeforeLast('/', item.key)
+        if (seenFolders.add(folderKey)) {
+            result += item
+            if (result.size >= limit) break
+        }
+    }
+    return result
+}

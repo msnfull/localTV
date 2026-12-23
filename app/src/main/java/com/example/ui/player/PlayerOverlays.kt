@@ -32,17 +32,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AspectRatio
-import androidx.compose.material.icons.outlined.Audiotrack
-import androidx.compose.material.icons.outlined.FastForward
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.Replay
-import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material.icons.outlined.SkipPrevious
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -80,6 +69,7 @@ import com.example.core.ThumbMode
 import com.example.core.ThumbnailEngine
 import com.example.core.formatSeekDelta
 import com.example.core.formatTime
+import com.example.ui.components.LocalIcons
 import com.example.ui.components.ThumbBadge
 import com.example.ui.components.rememberVideoThumbnail
 import com.example.ui.components.tvFocusable
@@ -199,7 +189,7 @@ fun TvPlayerOsdBar(
                                         )
                                     } else {
                                         Icon(
-                                            imageVector = Icons.Outlined.Movie,
+                                            imageVector = LocalIcons.Movie,
                                             contentDescription = null,
                                             tint = Color.White.copy(alpha = 0.4f),
                                             modifier = Modifier.size(36.dp),
@@ -430,7 +420,7 @@ fun QuarkEpisodeDrawer(
                                     } else {
                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = Icons.Outlined.Movie,
+                                                imageVector = LocalIcons.Movie,
                                                 contentDescription = null,
                                                 tint = Color.White.copy(alpha = 0.4f),
                                                 modifier = Modifier.size(30.dp),
@@ -502,23 +492,23 @@ fun QuarkEpisodeDrawer(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (currentIndex > 0) {
-                        item { DrawerActionChip(Icons.Outlined.SkipPrevious, "上一集", onPrevEpisode) }
+                        item { DrawerActionChip(LocalIcons.SkipPrevious, "上一集", onPrevEpisode) }
                     }
                     if (currentIndex < episodes.lastIndex) {
-                        item { DrawerActionChip(Icons.Outlined.SkipNext, "下一集", onNextEpisode) }
+                        item { DrawerActionChip(LocalIcons.SkipNext, "下一集", onNextEpisode) }
                     }
                     item {
                         DrawerActionChip(
-                            icon = Icons.Outlined.Speed,
+                            icon = LocalIcons.Speed,
                             label = if (speed == 1f) "倍速" else "倍速 ${speed}x",
                             onClick = { onOpenPanel(PlayerPanelType.SPEED) },
                         )
                     }
-                    item { DrawerActionChip(Icons.Outlined.Audiotrack, "音轨") { onOpenPanel(PlayerPanelType.AUDIO) } }
-                    item { DrawerActionChip(Icons.Outlined.Subtitles, "字幕") { onOpenPanel(PlayerPanelType.SUBTITLE) } }
-                    item { DrawerActionChip(Icons.Outlined.AspectRatio, "画面") { onOpenPanel(PlayerPanelType.ASPECT) } }
-                    item { DrawerActionChip(Icons.Outlined.GridView, "帧预览", onOpenKeyframePreview) }
-                    item { DrawerActionChip(Icons.Outlined.Replay, "从头播放", onRestart) }
+                    item { DrawerActionChip(LocalIcons.Audiotrack, "音轨") { onOpenPanel(PlayerPanelType.AUDIO) } }
+                    item { DrawerActionChip(LocalIcons.Subtitles, "字幕") { onOpenPanel(PlayerPanelType.SUBTITLE) } }
+                    item { DrawerActionChip(LocalIcons.AspectRatio, "画面") { onOpenPanel(PlayerPanelType.ASPECT) } }
+                    item { DrawerActionChip(LocalIcons.GridView, "帧预览", onOpenKeyframePreview) }
+                    item { DrawerActionChip(LocalIcons.Replay, "从头播放", onRestart) }
                 }
             }
         }
@@ -757,7 +747,7 @@ fun AutoNextCountdownBanner(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.FastForward,
+                    imageVector = LocalIcons.FastForward,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                 )

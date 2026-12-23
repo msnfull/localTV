@@ -14,9 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -168,7 +165,7 @@ fun SettingsDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.DeleteSweep,
+                            imageVector = LocalIcons.DeleteSweep,
                             contentDescription = null,
                             tint = if (clearFocused) MaterialTheme.colorScheme.onPrimary
                             else MaterialTheme.colorScheme.primary,
@@ -197,6 +194,14 @@ fun SettingsDialog(
 
                 // 默认播放偏好（全方向键直调）
                 SectionTitle("默认播放偏好（左/右键调整）")
+
+                TvSettingStepperRow(
+                    label = "继续观看显示",
+                    valueText = if (settings.continueWatchingPerFolderOnly) "仅每文件夹最后播放" else "显示全部最近视频",
+                    onStep = {
+                        onUpdateSettings { it.copy(continueWatchingPerFolderOnly = !it.continueWatchingPerFolderOnly) }
+                    },
+                )
 
                 TvSettingStepperRow(
                     label = "播完自动连播",
@@ -243,7 +248,7 @@ fun SettingsDialog(
                 // 遥控器快捷键说明
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = Icons.Outlined.Tv,
+                        imageVector = LocalIcons.Tv,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp),

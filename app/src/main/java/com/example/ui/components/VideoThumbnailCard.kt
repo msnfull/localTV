@@ -24,13 +24,8 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.SdStorage
-import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -173,7 +168,7 @@ fun VideoGridCard(
                 } else {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Outlined.Movie,
+                            imageVector = LocalIcons.Movie,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                             modifier = Modifier.size(40.dp),
@@ -223,7 +218,7 @@ fun VideoGridCard(
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Subtitles,
+                                imageVector = LocalIcons.Subtitles,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(12.dp),
@@ -380,7 +375,7 @@ fun VideoListRow(
                 } else {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Outlined.Movie,
+                            imageVector = LocalIcons.Movie,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                             modifier = Modifier.size(30.dp),
@@ -505,13 +500,13 @@ fun FolderGridCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(
                         if (focused) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.primaryContainer
@@ -519,11 +514,11 @@ fun FolderGridCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (isExternal) Icons.Outlined.SdStorage else Icons.Outlined.Folder,
+                    imageVector = if (isExternal) LocalIcons.SdStorage else LocalIcons.Folder,
                     contentDescription = null,
                     tint = if (focused) MaterialTheme.colorScheme.onPrimary
                     else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(26.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
             Spacer(Modifier.width(14.dp))
@@ -818,9 +813,9 @@ fun videoMenuActions(
     onClearProgress: () -> Unit,
 ): List<TvDialogAction> = buildList {
     add(TvDialogAction("立即播放", Icons.Rounded.PlayArrow, onClick = onPlay))
-    add(TvDialogAction("关键帧预览（4画面）", Icons.Outlined.GridView, onClick = onKeyframe))
+    add(TvDialogAction("关键帧预览（4画面）", LocalIcons.GridView, onClick = onKeyframe))
     add(TvDialogAction("刷新缩略图", Icons.Outlined.Refresh, onClick = onRefreshThumbs))
     if (hasProgress) {
-        add(TvDialogAction("清除观看进度", Icons.Outlined.DeleteOutline, isDestructive = true, onClick = onClearProgress))
+        add(TvDialogAction("清除观看进度", Icons.Outlined.Delete, isDestructive = true, onClick = onClearProgress))
     }
 }

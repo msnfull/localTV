@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+-dontwarn androidx.media3.**
+-keep class androidx.media3.exoplayer.trackselection.** { *; }
+-keep class androidx.media3.ui.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod

@@ -1,8 +1,10 @@
 package com.example
 
+import com.example.core.PlaybackProgress
 import com.example.core.SubtitleCue
 import com.example.core.cueTextAt
 import com.example.core.decodeText
+import com.example.core.filterContinueWatching
 import com.example.core.formatFileSize
 import com.example.core.formatSeekDelta
 import com.example.core.formatTime
@@ -139,5 +141,20 @@ class LocalTvLogicTest {
             stableThumbKey("content://a/1", 100L, 1L),
             stableThumbKey("content://a/2", 100L, 1L),
         )
+    }
+
+    @Test
+    fun `filterContinueWatching keeps only latest video per folder when enabled`() {
+        val items = listOf(
+            PlaybackProgress("k1", "content://f/a/1.mp4", "A1", 20_000L, 100_000L, 20, 100L, "folder://A"),
+            PlaybackProgress("k2", "content://f/a/2.mp4", "A2", 30_000L, 100_000L, 30, 300L, "folder://A"),
+            PlaybackProgress("k3", "content://f/b/1.mp4", "B1", 15_000L, 100_000L, 15, 200L, "folder://B"),
+            PlaybackProgress("k4", "content://f/b/2.mp4", "B2", 2_000L, 100_000L, 0, 500L, "folder://B"),
+        )
+        val perFolder = filterContinueWatching(items, perFolderOnly = true)
+        assertEquals(listOf("k2", "k3"), perFolder.map { it.key })
+
+        val allRecent = filterContinueWatching(items, perFolderOnly = false)
+        assertEquals(listOf("k2", "k3", "k1"), allRecent.map { it.key })
     }
 }

@@ -311,7 +311,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
             state.copy(
                 lastFocusedKey = progress.key,
                 progressMap = newMap,
-                continueWatching = repository.loadContinueWatching(),
+                continueWatching = repository.loadContinueWatching(state.settings.continueWatchingPerFolderOnly),
             )
         }
     }
@@ -349,7 +349,17 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
     fun updateSettings(transform: (PlayerSettings) -> PlayerSettings) {
         val updated = transform(_uiState.value.settings)
         repository.saveSettings(updated)
-        _uiState.update { it.copy(settings = updated) }
+        _uiState.update { state ->
+            val modeChanged = updated.continueWatchingPerFolderOnly != state.settings.continueWatchingPerFolderOnly
+            state.copy(
+                settings = updated,
+                continueWatching = if (modeChanged) {
+                    repository.loadContinueWatching(updated.continueWatchingPerFolderOnly)
+                } else {
+                    state.continueWatching
+                },
+            )
+        }
     }
 
     fun setShowSettings(show: Boolean) {
