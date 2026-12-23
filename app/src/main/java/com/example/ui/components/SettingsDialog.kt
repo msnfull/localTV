@@ -205,7 +205,7 @@ fun SettingsDialog(
 
                 TvSettingStepperRow(
                     label = "播完自动连播",
-                    valueText = if (settings.autoPlayNext) "开启（5秒）" else "关闭",
+                    valueText = if (settings.autoPlayNext) "开启（立即切换）" else "关闭",
                     onStep = { onUpdateSettings { it.copy(autoPlayNext = !it.autoPlayNext) } },
                 )
 

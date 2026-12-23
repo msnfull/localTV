@@ -340,7 +340,8 @@ fun PlayerScreen(
                         )
                     }
                     if (settings.autoPlayNext && currentIndex < episodes.lastIndex) {
-                        countdownSec = 5
+                        countdownSec = 0
+                        switchEpisode(currentIndex + 1)
                     } else {
                         showOsd = false
                         showDrawer = true
