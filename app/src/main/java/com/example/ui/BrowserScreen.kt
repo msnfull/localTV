@@ -77,7 +77,9 @@ import com.example.core.ThumbnailEngine
 import com.example.core.ViewMode
 import com.example.core.extensionOf
 import com.example.core.formatTime
+import com.example.core.resolveFolderDisplayPath
 import com.example.ui.components.FolderGridCard
+import com.example.ui.components.FolderThumbnailCard
 import com.example.ui.components.KeyframeStripDialog
 import com.example.ui.components.LocalIcons
 import com.example.ui.components.SettingsDialog
@@ -505,105 +507,21 @@ private fun HomeContent(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // 紧凑顶部横向文件夹选择条（低高度单行，支持海量文件夹左右滑动直选）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "文件夹",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 2.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                if (allSources.isEmpty()) {
-                    item(key = "empty_add_folder") {
-                        FolderStripChip(
-                            name = "点击添加视频文件夹",
-                            isExternal = false,
-                            onClick = onAddFolder,
-                            onMenuAction = null,
-                            modifier = if (state.continueWatching.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
-                        )
-                    }
-                } else {
-                    itemsIndexed(allSources, key = { _, it -> "src_${it.uriString}" }) { idx, src ->
-                        val isRestore = src.uriString == state.lastFocusedKey
-                        FolderStripChip(
-                            name = src.displayName,
-                            isExternal = !src.isSafTree,
-                            onClick = { onOpenSource(src) },
-                            onMenuAction = { onMenuSource(src) },
-                            modifier = when {
-                                isRestore -> Modifier.focusRequester(restoreFocus)
-                                idx == 0 && state.continueWatching.isEmpty() -> Modifier.focusRequester(firstFocus)
-                                else -> Modifier
-                            },
-                        )
-                    }
-                }
-            }
-            Text(
-                text = "${allSources.size} 个",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
-
-        // 下方全部空间用于「继续观看」缩略图网格
-        if (state.continueWatching.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = LocalIcons.Movie,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.size(44.dp),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "暂无观看记录",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "从上方选择文件夹开始播放，这里会自动保留续播进度",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(gridColumns),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(gridColumns),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        // 顶部单行「继续观看」：不限数量，支持遥控器左右键/滑动浏览全部续播记录
+        if (state.continueWatching.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 2.dp),
+                            .padding(bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -625,91 +543,130 @@ private fun HomeContent(
                         }
                         Spacer(Modifier.weight(1f))
                         Text(
-                            text = "${state.continueWatching.size} 项 · 菜单/长按移除",
+                            text = "${state.continueWatching.size} 项 · 左右滑动查看更多 · 菜单/长按移除",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
 
-                itemsIndexed(state.continueWatching, key = { _, it -> it.key }) { idx, item ->
-                    val isRestore = item.key == state.lastFocusedKey
-                    val folderLabel = remember(item.parentUriString, allSources) {
-                        extractFolderLabel(item.parentUriString, allSources)
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp, horizontal = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("continue_watching_row"),
+                    ) {
+                        itemsIndexed(state.continueWatching, key = { _, it -> it.key }) { idx, item ->
+                            val isRestore = item.key == state.lastFocusedKey
+                            val folderPathLabel = remember(item.parentUriString, item.uriString, allSources) {
+                                resolveFolderDisplayPath(item.parentUriString, allSources, item.uriString)
+                            }
+                            ContinueWatchingCard(
+                                progress = item,
+                                folderLabel = folderPathLabel,
+                                thumbEngine = thumbEngine,
+                                thumbMode = state.settings.thumbMode,
+                                refreshVersion = state.thumbRefreshVersion,
+                                onClick = { onPlayContinue(item) },
+                                onMenuAction = { onRemoveContinue(item.key) },
+                                modifier = Modifier
+                                    .width(226.dp)
+                                    .then(
+                                        when {
+                                            isRestore -> Modifier.focusRequester(restoreFocus)
+                                            idx == 0 -> Modifier.focusRequester(firstFocus)
+                                            else -> Modifier
+                                        }
+                                    ),
+                            )
+                        }
                     }
-                    ContinueWatchingCard(
-                        progress = item,
-                        folderLabel = folderLabel,
-                        thumbEngine = thumbEngine,
-                        thumbMode = state.settings.thumbMode,
-                        refreshVersion = state.thumbRefreshVersion,
-                        onClick = { onPlayContinue(item) },
-                        onMenuAction = { onRemoveContinue(item.key) },
-                        modifier = when {
-                            isRestore -> Modifier.focusRequester(restoreFocus)
-                            idx == 0 -> Modifier.focusRequester(firstFocus)
-                            else -> Modifier
-                        },
-                    )
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun FolderStripChip(
-    name: String,
-    isExternal: Boolean,
-    onClick: () -> Unit,
-    onMenuAction: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(8.dp)
-    Surface(
-        modifier = modifier
-            .tvFocusable(
-                shape = shape,
-                focusedScale = 1.04f,
-                onFocusStateChange = { focused = it },
-                onClick = onClick,
-                onMenuOrLongPress = onMenuAction,
-            )
-            .clip(shape)
-            .clickable(onClick = onClick)
-            .testTag("folder_strip_chip"),
-        shape = shape,
-        color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(
-                imageVector = if (isExternal) LocalIcons.SdStorage else LocalIcons.Folder,
-                contentDescription = null,
-                tint = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                text = name,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        // 下方区域：以 16:9 缩略图网格完整列出所有文件夹
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (state.continueWatching.isNotEmpty()) 6.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.folders_and_sources),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${allSources.size} 个文件夹 · 菜单/长按管理",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (allSources.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusable(
+                            shape = RoundedCornerShape(14.dp),
+                            focusedScale = 1.02f,
+                            onClick = onAddFolder,
+                        )
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onAddFolder)
+                        .then(if (state.continueWatching.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            imageVector = LocalIcons.FolderOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                            modifier = Modifier.size(40.dp),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "尚未添加视频文件夹，按确认键添加",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                }
+            }
+        } else {
+            itemsIndexed(allSources, key = { _, it -> "folder_${it.uriString}" }) { idx, src ->
+                val isRestore = src.uriString == state.lastFocusedKey
+                val preview = state.folderPreviews[src.uriString]
+                FolderThumbnailCard(
+                    source = src,
+                    coverEntry = preview?.coverVideo,
+                    summaryText = preview?.summary ?: "",
+                    thumbEngine = thumbEngine,
+                    thumbMode = state.settings.thumbMode,
+                    refreshVersion = state.thumbRefreshVersion,
+                    onClick = { onOpenSource(src) },
+                    onMenuAction = { onMenuSource(src) },
+                    modifier = when {
+                        isRestore -> Modifier.focusRequester(restoreFocus)
+                        idx == 0 && state.continueWatching.isEmpty() -> Modifier.focusRequester(firstFocus)
+                        else -> Modifier
+                    },
+                )
+            }
         }
     }
-}
-
-private fun extractFolderLabel(parentUriString: String?, sources: List<SavedSource>): String? {
-    if (parentUriString.isNullOrBlank()) return null
-    sources.firstOrNull { it.uriString == parentUriString }?.let { return it.displayName }
-    val decoded = runCatching { android.net.Uri.decode(parentUriString) }.getOrDefault(parentUriString)
-    val cleaned = decoded.substringAfterLast(':').trimEnd('/').substringAfterLast('/')
-    return cleaned.takeIf { it.isNotBlank() && it.length <= 24 }
 }
 
 @Composable
@@ -740,7 +697,6 @@ private fun ContinueWatchingCard(
 
     Surface(
         modifier = modifier
-            .fillMaxWidth()
             .tvFocusable(
                 shape = shape,
                 focusedScale = 1.05f,
@@ -782,6 +738,7 @@ private fun ContinueWatchingCard(
                 if (!folderLabel.isNullOrBlank()) {
                     ThumbBadge(
                         text = folderLabel,
+                        maxLines = 2,
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(6.dp),

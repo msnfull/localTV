@@ -95,6 +95,7 @@ fun ThumbBadge(
     modifier: Modifier = Modifier,
     backgroundColor: Color = BadgeScrim,
     contentColor: Color = MaterialTheme.colorScheme.onBackground,
+    maxLines: Int = 1,
 ) {
     Surface(
         modifier = modifier,
@@ -105,7 +106,8 @@ fun ThumbBadge(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = contentColor,
-            maxLines = 1,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
@@ -557,6 +559,160 @@ fun SourceCard(
         onMenuAction = onMenuAction,
         modifier = modifier,
     )
+}
+
+/**
+ * 首页专用 16:9 文件夹缩略图卡片：
+ * - 优先展示最近观看视频（或目录内首个视频）的高清智能缩略图
+ * - 单一焦点容器，短按确认进入目录，菜单键/长按管理授权
+ */
+@Composable
+fun FolderThumbnailCard(
+    source: SavedSource,
+    coverEntry: MediaEntry?,
+    summaryText: String,
+    thumbEngine: ThumbnailEngine,
+    thumbMode: ThumbMode,
+    refreshVersion: Int,
+    onClick: () -> Unit,
+    onMenuAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val thumb = if (coverEntry != null) {
+        rememberVideoThumbnail(coverEntry, thumbEngine, thumbMode, refreshVersion)
+    } else {
+        null
+    }
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .tvFocusable(
+                shape = shape,
+                focusedScale = 1.05f,
+                onFocusStateChange = { focused = it },
+                onClick = onClick,
+                onMenuOrLongPress = onMenuAction,
+            )
+            .clip(shape)
+            .clickable(onClick = onClick)
+            .testTag("folder_thumbnail_card"),
+        shape = shape,
+        color = if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (focused) 6.dp else 2.dp,
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                if (thumb?.bitmap != null) {
+                    Image(
+                        bitmap = thumb.bitmap.asImageBitmap(),
+                        contentDescription = source.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color(0x66000000),
+                                    0.5f to Color.Transparent,
+                                    1.0f to Color(0x99000000),
+                                )
+                            )
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.surfaceVariant,
+                                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (source.isSafTree) LocalIcons.Folder else LocalIcons.SdStorage,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                            modifier = Modifier.size(38.dp),
+                        )
+                    }
+                }
+
+                // 左上角：文件夹类型小图标角标
+                Surface(
+                    color = if (focused) MaterialTheme.colorScheme.primary else BadgeScrim,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (source.isSafTree) LocalIcons.Folder else LocalIcons.SdStorage,
+                            contentDescription = null,
+                            tint = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(11.dp),
+                        )
+                        Text(
+                            text = if (source.isSafTree) "文件夹" else "私有目录",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                }
+
+                // 右下角：目录内容数量
+                if (summaryText.isNotBlank()) {
+                    ThumbBadge(
+                        text = summaryText,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    text = source.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (focused) "确认打开 · 菜单/长按管理"
+                    else if (source.isSafTree) "本地/U盘授权目录"
+                    else "零权限私有目录",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }
 
 /** TV 遥控器菜单键弹出的操作对话框（替代容易劫持焦点的内嵌小按钮） */

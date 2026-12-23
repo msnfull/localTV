@@ -16,6 +16,8 @@ import com.example.core.SubtitleEntry
 import com.example.core.ThumbnailEngine
 import com.example.core.ViewMode
 import com.example.core.extensionOf
+import com.example.core.isUriUnderSource
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,6 +40,7 @@ data class BrowserUiState(
     val isLoading: Boolean = false,
     val progressMap: Map<String, PlaybackProgress> = emptyMap(),
     val continueWatching: List<PlaybackProgress> = emptyList(),
+    val folderPreviews: Map<String, LocalStorageRepository.FolderPreview> = emptyMap(),
     val settings: PlayerSettings = PlayerSettings(),
     val cacheSizeBytes: Long = 0L,
     val thumbRefreshVersion: Int = 0,
@@ -68,6 +71,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
 
     private val _uiState = MutableStateFlow(BrowserUiState())
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
+    private var folderPreviewJob: Job? = null
 
     init {
         refreshHome()
@@ -77,20 +81,80 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         val saved = repository.loadSavedSources()
         val appDirs = repository.appVideoDirectories()
         val progressMap = repository.loadAllProgressMap()
-        val continueList = repository.loadContinueWatching()
         val settings = repository.loadSettings()
+        val continueList = repository.loadContinueWatching(settings.continueWatchingPerFolderOnly)
         val hasAppVideos = repository.hasVideosInAppStorage()
         val cacheBytes = thumbEngine.getDiskCacheSizeBytes()
+        val allSources = saved + appDirs
+        val instantPreviews = buildMap<String, LocalStorageRepository.FolderPreview> {
+            val prev = _uiState.value.folderPreviews
+            for (src in allSources) {
+                val existing = prev[src.uriString]
+                val latestProg = progressMap.values
+                    .filter { isUriUnderSource(it.parentUriString ?: it.uriString, src) }
+                    .maxByOrNull { it.lastPlayedAt }
+                if (existing != null) {
+                    val cover = latestProg?.let { p ->
+                        MediaEntry(
+                            key = p.key,
+                            name = p.title,
+                            uriString = p.uriString,
+                            isDirectory = false,
+                            sizeBytes = p.sizeBytes,
+                            lastModified = p.lastModified,
+                            extension = extensionOf(p.title).uppercase(),
+                        )
+                    } ?: existing.coverVideo
+                    put(src.uriString, existing.copy(coverVideo = cover))
+                } else if (latestProg != null) {
+                    put(
+                        src.uriString,
+                        LocalStorageRepository.FolderPreview(
+                            coverVideo = MediaEntry(
+                                key = latestProg.key,
+                                name = latestProg.title,
+                                uriString = latestProg.uriString,
+                                isDirectory = false,
+                                sizeBytes = latestProg.sizeBytes,
+                                lastModified = latestProg.lastModified,
+                                extension = extensionOf(latestProg.title).uppercase(),
+                            ),
+                            summary = "",
+                        )
+                    )
+                }
+            }
+        }
         _uiState.update {
             it.copy(
                 savedSources = saved,
                 appSources = appDirs,
                 progressMap = progressMap,
                 continueWatching = continueList,
+                folderPreviews = instantPreviews,
                 settings = settings,
                 cacheSizeBytes = cacheBytes,
                 hasAppStorageVideos = hasAppVideos,
             )
+        }
+        loadFolderPreviews(allSources, progressMap)
+    }
+
+    private fun loadFolderPreviews(
+        sources: List<SavedSource>,
+        progressMap: Map<String, PlaybackProgress>,
+    ) {
+        folderPreviewJob?.cancel()
+        folderPreviewJob = viewModelScope.launch {
+            for (src in sources) {
+                val latestProg = progressMap.values
+                    .filter { isUriUnderSource(it.parentUriString ?: it.uriString, src) }
+                    .maxByOrNull { it.lastPlayedAt }
+                val preview = repository.scanFolderPreview(src, latestProg)
+                _uiState.update { state ->
+                    state.copy(folderPreviews = state.folderPreviews + (src.uriString to preview))
+                }
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.core.PlaybackProgress
+import com.example.core.SavedSource
 import com.example.core.SubtitleCue
 import com.example.core.cueTextAt
 import com.example.core.decodeText
@@ -13,6 +14,7 @@ import com.example.core.matchSubtitles
 import com.example.core.naturalOrder
 import com.example.core.parseSubtitles
 import com.example.core.resolutionBadge
+import com.example.core.resolveFolderDisplayPath
 import com.example.core.resumePosition
 import com.example.core.scrubBucketMs
 import com.example.core.seekStep
@@ -156,5 +158,54 @@ class LocalTvLogicTest {
 
         val allRecent = filterContinueWatching(items, perFolderOnly = false)
         assertEquals(listOf("k2", "k3", "k1"), allRecent.map { it.key })
+
+        // Verify no artificial 16-item cap
+        val many = (1..25).map { i ->
+            PlaybackProgress("m$i", "content://f/d$i/v.mp4", "V$i", 10_000L, 100_000L, 10, i.toLong(), "folder://d$i")
+        }
+        assertEquals(25, filterContinueWatching(many, perFolderOnly = true).size)
+    }
+
+    @Test
+    fun `resolveFolderDisplayPath shows full relative path for subfolders`() {
+        val bbcRoot = SavedSource(
+            uriString = "content://com.android.externalstorage.documents/tree/primary%3AMovies%2FBBC%E5%AD%97%E6%AF%8D",
+            displayName = "BBC字母",
+            isSafTree = true,
+        )
+        val appRoot = SavedSource(
+            uriString = "file:///storage/emulated/0/Android/data/com.example/files/Videos",
+            displayName = "应用内置视频",
+            isSafTree = false,
+        )
+        val sources = listOf(bbcRoot, appRoot)
+
+        // Exact root folder
+        assertEquals("BBC字母", resolveFolderDisplayPath(bbcRoot.uriString, sources))
+
+        // Nested SAF subfolder (1 level & 2 levels)
+        val sub1 = "content://com.android.externalstorage.documents/tree/primary%3AMovies%2FBBC%E5%AD%97%E6%AF%8D/document/primary%3AMovies%2FBBC%E5%AD%97%E6%AF%8D%2F%E5%8E%BB%E5%A4%B4%E5%8E%BB%E5%B0%BEvideo"
+        assertEquals("BBC字母 / 去头去尾video", resolveFolderDisplayPath(sub1, sources))
+
+        val sub2 = "content://com.android.externalstorage.documents/tree/primary%3AMovies%2FBBC%E5%AD%97%E6%AF%8D/document/primary%3AMovies%2FBBC%E5%AD%97%E6%AF%8D%2FS01%2F1080P"
+        assertEquals("BBC字母 / S01 / 1080P", resolveFolderDisplayPath(sub2, sources))
+
+        // Nested file:// subfolder
+        assertEquals(
+            "应用内置视频 / 动画 / 第一季",
+            resolveFolderDisplayPath(
+                "file:///storage/emulated/0/Android/data/com.example/files/Videos/动画/第一季",
+                sources,
+            ),
+        )
+
+        // Fallback when unmatched
+        assertEquals(
+            "Screenrecords",
+            resolveFolderDisplayPath(
+                "content://com.android.externalstorage.documents/tree/primary%3ADCIM%2FScreenrecords",
+                sources,
+            ),
+        )
     }
 }

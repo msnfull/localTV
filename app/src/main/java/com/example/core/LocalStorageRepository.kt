@@ -124,6 +124,74 @@ class LocalStorageRepository(private val context: Context) {
         sortEntries(rawEntries, sortMode)
     }
 
+    data class FolderPreview(
+        val coverVideo: MediaEntry? = null,
+        val summary: String,
+        val dirCount: Int = 0,
+        val videoCount: Int = 0,
+    )
+
+    /** 轻量扫描来源目录首层统计，并在首层无视频时最多向下探测 2 层获取一张封面视频 */
+    suspend fun scanFolderPreview(
+        source: SavedSource,
+        preferredProgress: PlaybackProgress? = null,
+    ): FolderPreview = withContext(Dispatchers.IO) {
+        val topEntries = runCatching { listDirectory(source.uriString, SortMode.NATURAL) }
+            .getOrDefault(emptyList())
+        val dirs = topEntries.filter { it.isDirectory }
+        val videos = topEntries.filter { !it.isDirectory }
+
+        val summary = when {
+            dirs.isEmpty() && videos.isEmpty() -> if (source.isSafTree) "空目录" else "暂无视频"
+            dirs.isNotEmpty() && videos.isNotEmpty() -> "${dirs.size} 目录 · ${videos.size} 视频"
+            dirs.isNotEmpty() -> "${dirs.size} 个子目录"
+            else -> "${videos.size} 个视频"
+        }
+
+        val progressCover = preferredProgress?.let { p ->
+            MediaEntry(
+                key = p.key,
+                name = p.title,
+                uriString = p.uriString,
+                isDirectory = false,
+                sizeBytes = p.sizeBytes,
+                lastModified = p.lastModified,
+                extension = extensionOf(p.title).uppercase(),
+            )
+        }
+
+        val cover = progressCover
+            ?: videos.firstOrNull()
+            ?: findFirstVideoNested(dirs, maxDepth = 2)
+
+        FolderPreview(
+            coverVideo = cover,
+            summary = summary,
+            dirCount = dirs.size,
+            videoCount = videos.size,
+        )
+    }
+
+    private suspend fun findFirstVideoNested(dirs: List<MediaEntry>, maxDepth: Int): MediaEntry? {
+        if (maxDepth <= 0 || dirs.isEmpty()) return null
+        val queue = ArrayDeque<Pair<String, Int>>()
+        dirs.take(6).forEach { queue.addLast(it.uriString to 1) }
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 12) {
+            val (dirUri, depth) = queue.removeFirst()
+            visited++
+            val entries = runCatching { listDirectory(dirUri, SortMode.NATURAL) }
+                .getOrDefault(emptyList())
+            entries.firstOrNull { !it.isDirectory }?.let { return it }
+            if (depth < maxDepth) {
+                entries.filter { it.isDirectory }.take(4).forEach { sub ->
+                    queue.addLast(sub.uriString to (depth + 1))
+                }
+            }
+        }
+        return null
+    }
+
     private fun listFileDirectory(dir: File): List<MediaEntry> {
         val children = dir.listFiles()?.filter { !it.name.startsWith(".") } ?: return emptyList()
         val subtitleFiles = children.filter { it.isFile && isSubtitleName(it.name) }
@@ -409,7 +477,7 @@ class LocalStorageRepository(private val context: Context) {
 
     fun loadContinueWatching(
         perFolderOnly: Boolean = loadSettings().continueWatchingPerFolderOnly,
-        limit: Int = 16,
+        limit: Int = Int.MAX_VALUE,
     ): List<PlaybackProgress> = filterContinueWatching(
         items = loadAllProgressMap().values,
         perFolderOnly = perFolderOnly,

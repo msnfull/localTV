@@ -314,11 +314,11 @@ fun formatSeekDelta(targetMs: Long, originMs: Long): String {
     return (if (diff >= 0L) "+" else "-") + formatTime(abs(diff))
 }
 
-/** 过滤「继续观看」记录；默认每个文件夹只保留最后播放的那一个视频 */
+/** 过滤「继续观看」记录；默认每个文件夹只保留最后播放的那一个视频，不限总数 */
 fun filterContinueWatching(
     items: Collection<PlaybackProgress>,
     perFolderOnly: Boolean,
-    limit: Int = 16,
+    limit: Int = Int.MAX_VALUE,
 ): List<PlaybackProgress> {
     val sorted = items
         .filter { it.positionMs >= 5_000L || it.percent > 0 }
@@ -336,4 +336,89 @@ fun filterContinueWatching(
         }
     }
     return result
+}
+
+private fun decodeUriSafe(raw: String): String =
+    runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+
+/**
+ * 提取 SAF tree/document URI 或 file:// URI 的规范化路径，便于计算子文件夹相对路径。
+ * 例如：
+ * - SAF tree: content://.../tree/primary%3AMovies%2FBBC -> "primary:Movies/BBC"
+ * - SAF doc:  content://.../tree/.../document/primary%3AMovies%2FBBC%2FSub -> "primary:Movies/BBC/Sub"
+ * - file:     file:///storage/emulated/0/Videos/Sub -> "/storage/emulated/0/Videos/Sub"
+ */
+fun extractUriPath(uriString: String?): String? {
+    if (uriString.isNullOrBlank()) return null
+    val decoded = decodeUriSafe(uriString)
+    val docMarker = "/document/"
+    val treeMarker = "/tree/"
+    val rawPath = when {
+        decoded.startsWith("file://") -> decoded.removePrefix("file://")
+        docMarker in decoded -> decoded.substringAfterLast(docMarker)
+        treeMarker in decoded -> decoded.substringAfterLast(treeMarker)
+        else -> decoded
+    }
+    return rawPath.substringBefore('?').trimEnd('/').takeIf { it.isNotBlank() }
+}
+
+/** 判断某个目录/视频 URI 是否位于指定来源根目录之下（包含自身） */
+fun isUriUnderSource(targetUriString: String?, source: SavedSource): Boolean {
+    if (targetUriString.isNullOrBlank()) return false
+    if (targetUriString == source.uriString) return true
+    val targetPath = extractUriPath(targetUriString) ?: return false
+    val rootPath = extractUriPath(source.uriString) ?: return false
+    return targetPath == rootPath || targetPath.startsWith("$rootPath/")
+}
+
+/**
+ * 解析「继续观看」卡片显示的文件夹路径：以用户添加的根文件夹为起点；
+ * 若视频位于子文件夹中，返回完整相对路径（如 `根文件夹 / 子目录A / 子目录B`）。
+ */
+fun resolveFolderDisplayPath(
+    parentUriString: String?,
+    sources: List<SavedSource>,
+    fallbackVideoUri: String? = null,
+): String? {
+    val candidate = parentUriString?.takeIf { it.isNotBlank() }
+        ?: fallbackVideoUri?.takeIf { it.isNotBlank() }?.substringBeforeLast('/')
+        ?: return null
+
+    // 精确匹配根目录
+    sources.firstOrNull { it.uriString == candidate }?.let { return it.displayName }
+
+    val candidatePath = extractUriPath(candidate)
+    if (candidatePath != null) {
+        // 优先匹配路径最长的根来源（防止嵌套添加的文件夹匹配到外层）
+        val bestRoot = sources
+            .mapNotNull { src ->
+                val rootPath = extractUriPath(src.uriString) ?: return@mapNotNull null
+                if (candidatePath == rootPath || candidatePath.startsWith("$rootPath/")) {
+                    src to rootPath
+                } else {
+                    null
+                }
+            }
+            .maxByOrNull { (_, rootPath) -> rootPath.length }
+
+        if (bestRoot != null) {
+            val (source, rootPath) = bestRoot
+            val relative = if (candidatePath == rootPath) {
+                ""
+            } else {
+                candidatePath.removePrefix("$rootPath/").trim('/')
+            }
+            return if (relative.isEmpty()) {
+                source.displayName
+            } else {
+                val formattedRel = relative.split('/').filter { it.isNotBlank() }.joinToString(" / ")
+                "${source.displayName} / $formattedRel"
+            }
+        }
+    }
+
+    // 兜底：无法匹配已添加来源时展示可读目录名
+    val decoded = decodeUriSafe(candidate)
+    val cleaned = decoded.substringAfterLast(':').trimEnd('/').substringAfterLast('/')
+    return cleaned.takeIf { it.isNotBlank() }
 }
