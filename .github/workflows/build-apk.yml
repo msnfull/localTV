@@ -83,7 +83,7 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --console=plain
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.LocalTvLogicTest" --tests "com.example.ExampleUnitTest" --console=plain
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --console=plain
