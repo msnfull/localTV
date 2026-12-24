@@ -50,6 +50,7 @@ data class BrowserUiState(
     val settings: PlayerSettings = PlayerSettings(),
     val cacheSizeBytes: Long = 0L,
     val thumbRefreshVersion: Int = 0,
+    val snapshotVersions: Map<String, Int> = emptyMap(),
     val activePlayerSession: PlayerSession? = null,
     val keyframePreviewEntry: MediaEntry? = null,
     val contextDialogTarget: ContextDialogTarget? = null,
@@ -82,6 +83,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
     init {
         thumbEngine.authHeaderProvider = repository::authHeaderForUrl
         thumbEngine.streamResolver = repository::resolvePlayableStreamBlocking
+        thumbEngine.alistServerUrlProvider = repository::alistServerUrlForUri
         refreshHome()
     }
 
@@ -91,6 +93,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         val accounts = repository.loadStorageAccounts()
         val progressMap = repository.loadAllProgressMap()
         val settings = repository.loadSettings()
+        thumbEngine.remoteThumbPolicy = settings.remoteThumbPolicy
         val continueList = repository.loadContinueWatching(settings.continueWatchingPerFolderOnly)
         val hasAppVideos = repository.hasVideosInAppStorage()
         val cacheBytes = thumbEngine.getDiskCacheSizeBytes()
@@ -112,6 +115,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
                             sizeBytes = p.sizeBytes,
                             lastModified = p.lastModified,
                             extension = extensionOf(p.title).uppercase(),
+                            remoteThumbUrl = p.remoteThumbUrl,
                         )
                     } ?: existing.coverVideo
                     put(src.uriString, existing.copy(coverVideo = cover))
@@ -127,6 +131,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
                                 sizeBytes = latestProg.sizeBytes,
                                 lastModified = latestProg.lastModified,
                                 extension = extensionOf(latestProg.title).uppercase(),
+                                remoteThumbUrl = latestProg.remoteThumbUrl,
                             ),
                             summary = "",
                         )
@@ -168,12 +173,21 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun addSafFolder(uri: Uri) {
+    fun addSafFolder(uri: Uri, autoAddSubfolders: Boolean = false) {
         viewModelScope.launch {
             val source = repository.addSafSource(uri)
+            val subCount = if (autoAddSubfolders) {
+                repository.pinDirectSubfolders(source.uriString, isSafTree = true)
+            } else 0
             refreshHome()
-            showToast("已添加文件夹：${source.displayName}")
-            openRootSource(source)
+            showToast(
+                if (autoAddSubfolders && subCount > 0) "已添加「${source.displayName}」及 $subCount 个子文件夹"
+                else if (autoAddSubfolders) "已添加文件夹：${source.displayName}（无子文件夹）"
+                else "已添加文件夹：${source.displayName}"
+            )
+            if (!autoAddSubfolders || subCount == 0) {
+                openRootSource(source)
+            }
         }
     }
 
@@ -183,12 +197,32 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
     suspend fun testStorageAccount(account: StorageAccount): Result<Pair<StorageProtocol, Int>> =
         repository.testStorageAccount(account)
 
-    fun saveStorageAccount(account: StorageAccount, openAfterSave: Boolean = false) {
+    fun saveStorageAccount(
+        account: StorageAccount,
+        openAfterSave: Boolean = false,
+        autoAddSubfolders: Boolean = false,
+    ) {
         val isUpdate = _uiState.value.storageAccounts.any { it.id == account.id }
         val source = repository.saveStorageAccount(account)
-        refreshHome()
-        showToast(if (isUpdate) "已保存账号修改：${source.displayName}" else "已添加存储空间：${source.displayName}")
-        if (openAfterSave) openRootSource(source)
+        if (!isUpdate && autoAddSubfolders) {
+            viewModelScope.launch {
+                val subCount = repository.pinDirectSubfolders(
+                    parentUriString = source.uriString,
+                    isSafTree = false,
+                    accountId = source.accountId,
+                )
+                refreshHome()
+                showToast(
+                    if (subCount > 0) "已添加「${source.displayName}」及 $subCount 个子文件夹"
+                    else "已添加存储空间：${source.displayName}（无子文件夹）"
+                )
+                if (openAfterSave && subCount == 0) openRootSource(source)
+            }
+        } else {
+            refreshHome()
+            showToast(if (isUpdate) "已保存账号修改：${source.displayName}" else "已添加存储空间：${source.displayName}")
+            if (openAfterSave) openRootSource(source)
+        }
     }
 
     fun deleteStorageAccount(account: StorageAccount) {
@@ -229,20 +263,48 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         openRootSource(source)
     }
 
-    fun addWebDavFolder(config: WebDavConfig) {
+    fun addWebDavFolder(config: WebDavConfig, autoAddSubfolders: Boolean = false) {
         viewModelScope.launch {
             val source = repository.addWebDavSource(config)
+            val subCount = if (autoAddSubfolders) {
+                repository.pinDirectSubfolders(
+                    parentUriString = source.uriString,
+                    isSafTree = false,
+                    accountId = source.accountId,
+                )
+            } else 0
             refreshHome()
-            showToast("已挂载 WebDAV：${source.displayName}")
-            openRootSource(source)
+            showToast(
+                if (autoAddSubfolders && subCount > 0) "已挂载「${source.displayName}」及 $subCount 个子文件夹"
+                else "已挂载 WebDAV：${source.displayName}"
+            )
+            if (!autoAddSubfolders || subCount == 0) {
+                openRootSource(source)
+            }
         }
     }
 
-    fun pinFolderSource(uriString: String, displayName: String, isSafTree: Boolean) {
+    fun pinFolderSource(
+        uriString: String,
+        displayName: String,
+        isSafTree: Boolean,
+        autoAddSubfolders: Boolean = false,
+    ) {
         viewModelScope.launch {
             val source = repository.addPinnedFolderSource(uriString, displayName, isSafTree)
+            val subCount = if (autoAddSubfolders) {
+                repository.pinDirectSubfolders(
+                    parentUriString = source.uriString,
+                    isSafTree = isSafTree,
+                    accountId = source.accountId,
+                )
+            } else 0
             refreshHome()
-            showToast("已固定到首页：${source.displayName}")
+            showToast(
+                if (autoAddSubfolders && subCount > 0) "已固定「${source.displayName}」及 $subCount 个子文件夹"
+                else if (autoAddSubfolders) "已固定到首页：${source.displayName}（无子文件夹）"
+                else "已固定到首页：${source.displayName}"
+            )
         }
     }
 
@@ -423,6 +485,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
                 sizeBytes = progress.sizeBytes,
                 lastModified = progress.lastModified,
                 extension = extensionOf(progress.title).uppercase().ifEmpty { "VIDEO" },
+                remoteThumbUrl = progress.remoteThumbUrl,
             )
             _uiState.update {
                 it.copy(
@@ -463,6 +526,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
                 sizeBytes = progress.sizeBytes,
                 lastModified = progress.lastModified,
                 extension = extensionOf(progress.title).uppercase(),
+                remoteThumbUrl = progress.remoteThumbUrl,
             )
             val updatedPreviews = state.folderPreviews.toMutableMap()
             for (src in allSources) {
@@ -514,6 +578,9 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
     fun updateSettings(transform: (PlayerSettings) -> PlayerSettings) {
         val updated = transform(_uiState.value.settings)
         repository.saveSettings(updated)
+        val policyChanged = updated.remoteThumbPolicy != _uiState.value.settings.remoteThumbPolicy
+        thumbEngine.remoteThumbPolicy = updated.remoteThumbPolicy
+        if (policyChanged) thumbEngine.clearFailureCache()
         _uiState.update { state ->
             val modeChanged = updated.continueWatchingPerFolderOnly != state.settings.continueWatchingPerFolderOnly
             state.copy(
@@ -523,6 +590,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     state.continueWatching
                 },
+                thumbRefreshVersion = if (policyChanged) state.thumbRefreshVersion + 1 else state.thumbRefreshVersion,
             )
         }
     }
@@ -550,19 +618,47 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 cacheSizeBytes = 0L,
                 thumbRefreshVersion = it.thumbRefreshVersion + 1,
+                snapshotVersions = emptyMap(),
             )
         }
         showToast("缩略图缓存已清理")
     }
 
     fun refreshThumbnails() {
+        thumbEngine.clearFailureCache()
         _uiState.update {
             it.copy(
                 thumbRefreshVersion = it.thumbRefreshVersion + 1,
                 contextDialogTarget = null,
             )
         }
-        showToast("正在重新提取高清缩略图")
+        showToast("正在刷新缩略图与封面")
+    }
+
+    fun refreshSingleThumb(entry: MediaEntry) {
+        _uiState.update { it.copy(contextDialogTarget = null) }
+        showToast("正在重新提取该视频缩略图")
+        viewModelScope.launch {
+            val loaded = thumbEngine.loadThumb(
+                entry = entry,
+                thumbMode = _uiState.value.settings.thumbMode,
+                forceRefresh = true,
+            )
+            onThumbSnapshotSaved(entry.key)
+            if (loaded.bitmap == null) {
+                showToast("提取缩略图失败：${entry.name}")
+            }
+        }
+    }
+
+    fun onThumbSnapshotSaved(entryKey: String) {
+        _uiState.update { state ->
+            val next = (state.snapshotVersions[entryKey] ?: 0) + 1
+            state.copy(
+                snapshotVersions = state.snapshotVersions + (entryKey to next),
+                cacheSizeBytes = thumbEngine.getDiskCacheSizeBytes(),
+            )
+        }
     }
 
     fun openKeyframePreview(entry: MediaEntry) {

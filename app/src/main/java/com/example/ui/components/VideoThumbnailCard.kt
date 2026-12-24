@@ -73,16 +73,33 @@ fun rememberVideoThumbnail(
     thumbEngine: ThumbnailEngine,
     thumbMode: ThumbMode,
     refreshVersion: Int,
+    snapshotVersion: Int = 0,
 ): LoadedThumb? {
-    var result by remember(entry.key, entry.uriString, entry.sizeBytes, entry.lastModified, refreshVersion) {
-        mutableStateOf(if (refreshVersion == 0) thumbEngine.peekMemory(entry) else null)
+    var result by remember(
+        entry.key,
+        entry.uriString,
+        entry.sizeBytes,
+        entry.lastModified,
+        entry.remoteThumbUrl,
+        snapshotVersion,
+    ) {
+        mutableStateOf(thumbEngine.peekMemory(entry))
     }
-    LaunchedEffect(entry.key, entry.uriString, entry.sizeBytes, entry.lastModified, thumbMode, refreshVersion) {
-        if (result?.bitmap == null || refreshVersion > 0) {
+    LaunchedEffect(
+        entry.key,
+        entry.uriString,
+        entry.sizeBytes,
+        entry.lastModified,
+        entry.remoteThumbUrl,
+        thumbMode,
+        refreshVersion,
+        snapshotVersion,
+    ) {
+        if (result?.bitmap == null || refreshVersion > 0 || snapshotVersion > 0) {
             result = thumbEngine.loadThumb(
                 entry = entry,
                 thumbMode = thumbMode,
-                forceRefresh = refreshVersion > 0,
+                forceRefresh = false,
             )
         }
     }
@@ -125,11 +142,18 @@ fun VideoGridCard(
     thumbEngine: ThumbnailEngine,
     thumbMode: ThumbMode,
     refreshVersion: Int,
+    snapshotVersion: Int = 0,
     onClick: () -> Unit,
     onMenuAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val thumb = rememberVideoThumbnail(entry, thumbEngine, thumbMode, refreshVersion)
+    val thumb = rememberVideoThumbnail(
+        entry = entry,
+        thumbEngine = thumbEngine,
+        thumbMode = thumbMode,
+        refreshVersion = refreshVersion,
+        snapshotVersion = snapshotVersion,
+    )
     val duration = thumb?.meta?.durationMs ?: progress?.durationMs ?: 0L
     val resolution = thumb?.meta?.let { resolutionBadge(it.width, it.height) }
     val percent = progress?.percent?.coerceIn(0, 100) ?: 0
@@ -326,11 +350,18 @@ fun VideoListRow(
     thumbEngine: ThumbnailEngine,
     thumbMode: ThumbMode,
     refreshVersion: Int,
+    snapshotVersion: Int = 0,
     onClick: () -> Unit,
     onMenuAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val thumb = rememberVideoThumbnail(entry, thumbEngine, thumbMode, refreshVersion)
+    val thumb = rememberVideoThumbnail(
+        entry = entry,
+        thumbEngine = thumbEngine,
+        thumbMode = thumbMode,
+        refreshVersion = refreshVersion,
+        snapshotVersion = snapshotVersion,
+    )
     val duration = thumb?.meta?.durationMs ?: progress?.durationMs ?: 0L
     val resolution = thumb?.meta?.let { resolutionBadge(it.width, it.height) }
     val percent = progress?.percent?.coerceIn(0, 100) ?: 0
@@ -580,12 +611,19 @@ fun FolderThumbnailCard(
     thumbEngine: ThumbnailEngine,
     thumbMode: ThumbMode,
     refreshVersion: Int,
+    snapshotVersion: Int = 0,
     onClick: () -> Unit,
     onMenuAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val thumb = if (coverEntry != null) {
-        rememberVideoThumbnail(coverEntry, thumbEngine, thumbMode, refreshVersion)
+        rememberVideoThumbnail(
+            entry = coverEntry,
+            thumbEngine = thumbEngine,
+            thumbMode = thumbMode,
+            refreshVersion = refreshVersion,
+            snapshotVersion = snapshotVersion,
+        )
     } else {
         null
     }

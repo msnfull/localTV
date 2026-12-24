@@ -31,6 +31,7 @@ data class WebDavItem(
 data class ResolvedStream(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
+    val streamLabel: String? = null,
 )
 
 /**

@@ -383,6 +383,64 @@ class LocalStorageRepository(private val context: Context) {
         return added
     }
 
+    /**
+     * 扫描指定目录的直接子文件夹并批量固定到首页（自然排序、自动去重、单次持久化）。
+     * 返回实际新增的子文件夹数量。
+     */
+    suspend fun pinDirectSubfolders(
+        parentUriString: String,
+        isSafTree: Boolean,
+        accountId: String? = null,
+        maxCount: Int = 50,
+    ): Int = withContext(Dispatchers.IO) {
+        val cleanParent = if (parentUriString.startsWith("http://", true) || parentUriString.startsWith("https://", true)) {
+            WebDavClient.normalizeUrl(parentUriString)
+        } else {
+            parentUriString
+        }
+        val childDirs = runCatching { listDirectory(cleanParent, SortMode.NATURAL) }
+            .getOrDefault(emptyList())
+            .filter { it.isDirectory }
+            .take(maxCount)
+        if (childDirs.isEmpty()) return@withContext 0
+
+        val current = loadSavedSources().toMutableList()
+        val existingUris = current.mapTo(mutableSetOf()) { it.uriString }
+        val resolvedAccountId = accountId
+            ?: current.firstOrNull { it.uriString == cleanParent }?.accountId
+            ?: QuarkTvClient.parseQuarkUri(cleanParent)?.first
+            ?: AlistClient.parseAlistUri(cleanParent)?.first
+
+        val toAdd = mutableListOf<SavedSource>()
+        for (dir in childDirs) {
+            val cleanUri = if (dir.uriString.startsWith("http://", true) || dir.uriString.startsWith("https://", true)) {
+                WebDavClient.normalizeUrl(dir.uriString)
+            } else {
+                dir.uriString
+            }
+            if (!existingUris.add(cleanUri)) continue
+            val childAccountId = resolvedAccountId
+                ?: QuarkTvClient.parseQuarkUri(cleanUri)?.first
+                ?: AlistClient.parseAlistUri(cleanUri)?.first
+            toAdd += SavedSource(
+                uriString = cleanUri,
+                displayName = dir.name,
+                isSafTree = isSafTree,
+                accountId = childAccountId,
+            )
+        }
+        if (toAdd.isEmpty()) return@withContext 0
+
+        val parentIdx = current.indexOfFirst { it.uriString == cleanParent }
+        if (parentIdx >= 0) {
+            current.addAll(parentIdx + 1, toAdd)
+        } else {
+            current.addAll(0, toAdd)
+        }
+        persistSources(current)
+        toAdd.size
+    }
+
     fun authHeaderForUrl(url: String): String? {
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return null
         val target = WebDavClient.normalizeUrl(url)
@@ -421,14 +479,23 @@ class LocalStorageRepository(private val context: Context) {
         }.getOrNull()
     }
 
+    fun alistServerUrlForUri(uriString: String): String? {
+        val (accountId, _) = AlistClient.parseAlistUri(uriString) ?: return null
+        return getStorageAccount(accountId)?.normalizedServerUrl?.takeIf { it.isNotBlank() }
+    }
+
     /** 同步解析可播放直链（供 ThumbnailEngine 后台线程调用，自动处理 Alist raw_url 与 302 跨域鉴权剥离） */
-    fun resolvePlayableStreamBlocking(uriString: String): ResolvedStream {
+    fun resolvePlayableStreamBlocking(
+        uriString: String,
+        quarkMethodOverride: String? = null,
+    ): ResolvedStream {
         return when {
             uriString.startsWith("quark://", ignoreCase = true) -> {
                 val (accountId, fid) = QuarkTvClient.parseQuarkUri(uriString)
                     ?: return ResolvedStream(uriString)
                 val account = getStorageAccount(accountId) ?: return ResolvedStream(uriString)
-                QuarkTvClient.resolveStreamBlocking(account, fid) ?: ResolvedStream(uriString)
+                QuarkTvClient.resolveStreamBlocking(account, fid, methodOverride = quarkMethodOverride)
+                    ?: ResolvedStream(uriString)
             }
             uriString.startsWith("alist://", ignoreCase = true) -> {
                 val (accountId, filePath) = AlistClient.parseAlistUri(uriString)
@@ -444,8 +511,11 @@ class LocalStorageRepository(private val context: Context) {
         }
     }
 
-    suspend fun resolvePlayableStream(uriString: String): ResolvedStream = withContext(Dispatchers.IO) {
-        resolvePlayableStreamBlocking(uriString)
+    suspend fun resolvePlayableStream(
+        uriString: String,
+        quarkMethodOverride: String? = null,
+    ): ResolvedStream = withContext(Dispatchers.IO) {
+        resolvePlayableStreamBlocking(uriString, quarkMethodOverride)
     }
 
     fun removeSafSource(uriString: String) {
@@ -587,6 +657,7 @@ class LocalStorageRepository(private val context: Context) {
                         extension = extensionOf(child.name).uppercase(),
                         subtitleUris = matchedList,
                         matchedSubtitleKey = if (hasMatch) matchedList.firstOrNull()?.key else null,
+                        remoteThumbUrl = child.thumbnailUrl,
                     )
                 }
                 else -> null
@@ -640,6 +711,7 @@ class LocalStorageRepository(private val context: Context) {
                         extension = extensionOf(child.name).uppercase(),
                         subtitleUris = matchedList,
                         matchedSubtitleKey = if (hasMatch) matchedList.firstOrNull()?.key else null,
+                        remoteThumbUrl = child.thumbUrl,
                     )
                 }
                 else -> null
@@ -732,6 +804,7 @@ class LocalStorageRepository(private val context: Context) {
                 sizeBytes = p.sizeBytes,
                 lastModified = p.lastModified,
                 extension = extensionOf(p.title).uppercase(),
+                remoteThumbUrl = p.remoteThumbUrl,
             )
         }
 
@@ -1043,6 +1116,7 @@ class LocalStorageRepository(private val context: Context) {
             .put("parent", item.parentUriString ?: "")
             .put("size", item.sizeBytes)
             .put("mod", item.lastModified)
+            .put("thumbUrl", item.remoteThumbUrl ?: "")
         progressPrefs.edit().putString("p:${item.key}", obj.toString()).apply()
     }
 
@@ -1093,6 +1167,7 @@ class LocalStorageRepository(private val context: Context) {
             parentUriString = obj.optString("parent").takeIf { it.isNotBlank() },
             sizeBytes = obj.optLong("size", 0L),
             lastModified = obj.optLong("mod", 0L),
+            remoteThumbUrl = obj.optString("thumbUrl").takeIf { it.isNotBlank() },
         )
     }.getOrNull()
 
@@ -1106,6 +1181,9 @@ class LocalStorageRepository(private val context: Context) {
         subBottomPercent = settingsPrefs.getInt("sub_bottom", 8).coerceIn(2, 50),
         subBackdrop = settingsPrefs.getBoolean("sub_backdrop", true),
         thumbMode = ThumbMode.entries.getOrElse(settingsPrefs.getInt("thumb_mode", 0)) { ThumbMode.SMART },
+        remoteThumbPolicy = RemoteThumbPolicy.entries.getOrElse(
+            settingsPrefs.getInt("remote_thumb_policy", RemoteThumbPolicy.OFF.ordinal)
+        ) { RemoteThumbPolicy.OFF },
         viewMode = ViewMode.entries.getOrElse(settingsPrefs.getInt("view_mode", 0)) { ViewMode.GRID },
         sortMode = SortMode.entries.getOrElse(settingsPrefs.getInt("sort_mode", 0)) { SortMode.NATURAL },
         continueWatchingPerFolderOnly = settingsPrefs.getBoolean("cw_per_folder", true),
@@ -1120,6 +1198,7 @@ class LocalStorageRepository(private val context: Context) {
             .putInt("sub_bottom", s.subBottomPercent)
             .putBoolean("sub_backdrop", s.subBackdrop)
             .putInt("thumb_mode", s.thumbMode.ordinal)
+            .putInt("remote_thumb_policy", s.remoteThumbPolicy.ordinal)
             .putInt("view_mode", s.viewMode.ordinal)
             .putInt("sort_mode", s.sortMode.ordinal)
             .putBoolean("cw_per_folder", s.continueWatchingPerFolderOnly)

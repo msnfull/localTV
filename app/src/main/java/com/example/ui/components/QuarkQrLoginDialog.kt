@@ -65,7 +65,7 @@ import java.util.UUID
 @Composable
 fun QuarkQrLoginDialog(
     existingAccount: StorageAccount? = null,
-    onLoginSuccess: (StorageAccount) -> Unit,
+    onLoginSuccess: (StorageAccount, autoAddSubfolders: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var reloadNonce by remember { mutableIntStateOf(0) }
@@ -80,6 +80,7 @@ fun QuarkQrLoginDialog(
     var linkMethod by remember(existingAccount) {
         mutableStateOf(existingAccount?.quarkLinkMethod?.ifBlank { "download" } ?: "download")
     }
+    var autoAddSubfolders by remember { mutableStateOf(false) }
     var completed by remember { mutableStateOf(false) }
 
     val refreshFocus = remember { FocusRequester() }
@@ -153,7 +154,7 @@ fun QuarkQrLoginDialog(
                             queryToken = code.queryToken,
                             quarkLinkMethod = linkMethod,
                         )
-                        onLoginSuccess(account)
+                        onLoginSuccess(account, existingAccount == null && autoAddSubfolders)
                         return@LaunchedEffect
                     }
                 }
@@ -322,6 +323,16 @@ fun QuarkQrLoginDialog(
                             selected = linkMethod == "streaming",
                             onClick = { linkMethod = "streaming" },
                             modifier = Modifier.testTag("quark_mode_streaming"),
+                        )
+                    }
+
+                    if (existingAccount == null) {
+                        AutoAddSubfoldersCheckbox(
+                            checked = autoAddSubfolders,
+                            onToggle = { autoAddSubfolders = !autoAddSubfolders },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quark_auto_subfolders_checkbox"),
                         )
                     }
 

@@ -115,10 +115,10 @@ fun BrowserScreen(
     thumbEngine: ThumbnailEngine,
     onAddFolder: () -> Unit,
     onOpenStorageAccount: (StorageAccount) -> Unit,
-    onSaveStorageAccount: (StorageAccount) -> Unit,
+    onSaveStorageAccount: (StorageAccount, autoAddSubfolders: Boolean) -> Unit,
     onDeleteStorageAccount: (StorageAccount) -> Unit,
     onTestStorageAccount: suspend (StorageAccount) -> Result<Pair<StorageProtocol, Int>>,
-    onPinFolder: (uriString: String, displayName: String, isSafTree: Boolean) -> Unit,
+    onPinFolder: (uriString: String, displayName: String, isSafTree: Boolean, autoAddSubfolders: Boolean) -> Unit,
     onPickVideo: () -> Unit,
     onOpenSource: (SavedSource) -> Unit,
     onRemoveSource: (String) -> Unit,
@@ -134,6 +134,7 @@ fun BrowserScreen(
     onSetShowSortDialog: (Boolean) -> Unit,
     onSelectSortMode: (SortMode) -> Unit,
     onRefreshThumbs: () -> Unit,
+    onRefreshSingleThumb: (MediaEntry) -> Unit,
     onOpenContextMenu: (ContextDialogTarget) -> Unit,
     onDismissContextMenu: () -> Unit,
     onOpenKeyframePreview: (MediaEntry) -> Unit,
@@ -285,7 +286,7 @@ fun BrowserScreen(
                                 icon = Icons.Outlined.Check,
                                 label = "固定到首页",
                                 primary = true,
-                                onClick = { onPinFolder(currentUri, currentCrumb.label, isFromSafTree) },
+                                onClick = { onPinFolder(currentUri, currentCrumb.label, isFromSafTree, false) },
                                 modifier = Modifier.testTag("pin_subfolder_header_button"),
                             )
                         }
@@ -415,7 +416,7 @@ fun BrowserScreen(
                     hasProgress = hasProg,
                     onPlay = { onPlayEntry(entry, null) },
                     onKeyframe = { onOpenKeyframePreview(entry) },
-                    onRefreshThumbs = onRefreshThumbs,
+                    onRefreshThumbs = { onRefreshSingleThumb(entry) },
                     onClearProgress = { onRemoveContinue(entry.key) },
                 ),
                 onDismiss = onDismissContextMenu,
@@ -547,9 +548,9 @@ fun BrowserScreen(
         TvSubfolderPickerDialog(
             rootSources = allRootSources,
             repository = repository,
-            onPinFolder = { uri, name, isSafTree ->
+            onPinFolder = { uri, name, isSafTree, autoSubs ->
                 showSubfolderPicker = false
-                onPinFolder(uri, name, isSafTree)
+                onPinFolder(uri, name, isSafTree, autoSubs)
             },
             onDismiss = { showSubfolderPicker = false },
         )
@@ -566,7 +567,9 @@ fun BrowserScreen(
                 storageOpenQuarkQrImmediately = false
                 onOpenStorageAccount(acc)
             },
-            onSaveAccount = onSaveStorageAccount,
+            onSaveAccount = { acc, autoSubs ->
+                onSaveStorageAccount(acc, autoSubs)
+            },
             onDeleteAccount = onDeleteStorageAccount,
             onTestAccount = onTestStorageAccount,
             onDismiss = {
@@ -730,6 +733,7 @@ private fun HomeContent(
                                 thumbEngine = thumbEngine,
                                 thumbMode = state.settings.thumbMode,
                                 refreshVersion = state.thumbRefreshVersion,
+                                snapshotVersion = state.snapshotVersions[item.key] ?: 0,
                                 onClick = { onPlayContinue(item) },
                                 onMenuAction = { onRemoveContinue(item.key) },
                                 modifier = Modifier
@@ -819,6 +823,7 @@ private fun HomeContent(
                     thumbEngine = thumbEngine,
                     thumbMode = state.settings.thumbMode,
                     refreshVersion = state.thumbRefreshVersion,
+                    snapshotVersion = preview?.coverVideo?.key?.let { state.snapshotVersions[it] } ?: 0,
                     onClick = { onOpenSource(src) },
                     onMenuAction = { onMenuSource(src) },
                     modifier = when {
@@ -839,11 +844,18 @@ private fun ContinueWatchingCard(
     thumbEngine: ThumbnailEngine,
     thumbMode: com.example.core.ThumbMode,
     refreshVersion: Int,
+    snapshotVersion: Int = 0,
     onClick: () -> Unit,
     onMenuAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val syntheticEntry = remember(progress.key, progress.uriString, progress.sizeBytes, progress.lastModified) {
+    val syntheticEntry = remember(
+        progress.key,
+        progress.uriString,
+        progress.sizeBytes,
+        progress.lastModified,
+        progress.remoteThumbUrl,
+    ) {
         MediaEntry(
             key = progress.key,
             name = progress.title,
@@ -852,9 +864,16 @@ private fun ContinueWatchingCard(
             sizeBytes = progress.sizeBytes,
             lastModified = progress.lastModified,
             extension = extensionOf(progress.title).uppercase(),
+            remoteThumbUrl = progress.remoteThumbUrl,
         )
     }
-    val thumb = rememberVideoThumbnail(syntheticEntry, thumbEngine, thumbMode, refreshVersion)
+    val thumb = rememberVideoThumbnail(
+        entry = syntheticEntry,
+        thumbEngine = thumbEngine,
+        thumbMode = thumbMode,
+        refreshVersion = refreshVersion,
+        snapshotVersion = snapshotVersion,
+    )
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
 
@@ -1104,6 +1123,7 @@ private fun FolderContent(
                         thumbEngine = thumbEngine,
                         thumbMode = state.settings.thumbMode,
                         refreshVersion = state.thumbRefreshVersion,
+                        snapshotVersion = state.snapshotVersions[entry.key] ?: 0,
                         onClick = { onPlayEntry(entry, null) },
                         onMenuAction = { onMenuVideo(entry) },
                         modifier = mod,
@@ -1148,6 +1168,7 @@ private fun FolderContent(
                     thumbEngine = thumbEngine,
                     thumbMode = state.settings.thumbMode,
                     refreshVersion = state.thumbRefreshVersion,
+                    snapshotVersion = state.snapshotVersions[video.key] ?: 0,
                     onClick = { onPlayEntry(video, null) },
                     onMenuAction = { onMenuVideo(video) },
                     modifier = mod,

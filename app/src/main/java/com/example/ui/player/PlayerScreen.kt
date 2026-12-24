@@ -1,6 +1,16 @@
 package com.example.ui.player
 
 import android.app.Activity
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -9,6 +19,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,11 +53,15 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -57,12 +74,17 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import java.util.concurrent.atomic.AtomicLong
 import com.example.core.AspectMode
 import com.example.core.LocalStorageRepository
 import com.example.core.MediaEntry
@@ -84,13 +106,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 纯 Android TV 遥控器优化播放器（零触摸依赖）：
- * - 确认键：播放 / 暂停；快进预览中立即跳转；倒计时中立即播放下一集
- * - 左 / 右键（支持硬件长按 repeatCount 加速）：10s → 30s → 60s → 2% 片长，实时缩略图预览，松手 650ms 自动跳转
- * - 上键：显示 / 隐藏底部进度条
- * - 下键 / 菜单键：弹出夸克风格缩略图选集抽屉与功能条
- * - 频道± / 翻页±：直接切换上一集 / 下一集
- * - 返回键：逐层关闭（面板→抽屉→取消快进→隐藏进度条→取消连播→连按两次退出）
+ * TV 遥控器 + 触摸双模播放器：
+ * - 遥控器：确认播放/暂停，左右加速快进预览，上键进度条，下/菜单键选集抽屉，频道±切集，返回逐层关闭
+ * - 触摸手势：单击显隐控制栏，双击左右±10s/中间暂停，长按2倍速，横向拖动快进预览，左侧上下调亮度，右侧上下调音量
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -102,6 +120,7 @@ fun PlayerScreen(
     progressMap: Map<String, PlaybackProgress>,
     onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
     onSaveProgress: (PlaybackProgress) -> Unit,
+    onThumbSnapshotSaved: (String) -> Unit = {},
     onExit: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -130,7 +149,42 @@ fun PlayerScreen(
     var showOsd by remember { mutableStateOf(false) }
     var showDrawer by remember { mutableStateOf(false) }
     var activePanel by remember { mutableStateOf<PlayerPanelType?>(null) }
+    var panelOpenedFromDrawer by remember { mutableStateOf(false) }
     var showKeyframeDialog by remember { mutableStateOf(false) }
+
+    // 触摸锁屏与手势指示状态
+    var touchLocked by remember { mutableStateOf(false) }
+    var showLockButton by remember { mutableStateOf(false) }
+    var hideLockBtnJob by remember { mutableStateOf<Job?>(null) }
+    var gestureHud by remember { mutableStateOf<GestureHudState?>(null) }
+    var hideHudJob by remember { mutableStateOf<Job?>(null) }
+    var longPressBoostJob by remember { mutableStateOf<Job?>(null) }
+    var isDragGestureActive by remember { mutableStateOf(false) }
+    var suppressNextTap by remember { mutableStateOf(false) }
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+
+    // 远程流网络测速与缓冲诊断
+    val bytesTransferredCounter = remember { AtomicLong(0L) }
+    var networkSpeedBytesPerSec by remember { mutableLongStateOf(0L) }
+    var isBuffering by remember { mutableStateOf(false) }
+    var showBufferingOverlay by remember { mutableStateOf(false) }
+    var activeStreamLabel by remember { mutableStateOf<String?>(null) }
+    var quarkMethodOverride by remember(session, currentIndex) { mutableStateOf<String?>(null) }
+    var activeIsQuarkStreaming by remember { mutableStateOf(false) }
+    val transferListener = remember {
+        object : TransferListener {
+            override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+            override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+            override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+                if (isNetwork && bytesTransferred > 0) {
+                    bytesTransferredCounter.addAndGet(bytesTransferred.toLong())
+                }
+            }
+            override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+        }
+    }
 
     var seekTargetMs by remember { mutableStateOf<Long?>(null) }
     var seekThumbBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -143,6 +197,11 @@ fun PlayerScreen(
     var lastBackMs by remember { mutableLongStateOf(0L) }
     var hintMessage by remember { mutableStateOf<String?>(null) }
     var hintJob by remember { mutableStateOf<Job?>(null) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    var lastSnapshotCaptureMs by remember { mutableLongStateOf(0L) }
+    var capturedSnapshotForKey by remember { mutableStateOf<String?>(null) }
+    val latestOnThumbSnapshotSaved by rememberUpdatedState(onThumbSnapshotSaved)
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     // 字幕状态
     var embeddedSubtitleText by remember { mutableStateOf("") }
@@ -177,11 +236,122 @@ fun PlayerScreen(
         }
     }
 
+    fun showLockBtnTemporarily() {
+        showLockButton = true
+        hideLockBtnJob?.cancel()
+        hideLockBtnJob = scope.launch {
+            delay(3000L)
+            showLockButton = false
+        }
+    }
+
+    fun hideGestureHudSoon() {
+        hideHudJob?.cancel()
+        hideHudJob = scope.launch {
+            delay(700L)
+            gestureHud = null
+        }
+    }
+
+    fun readCurrentBrightness(): Float {
+        val window = (context as? Activity)?.window
+        val cur = window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        if (cur in 0f..1f) return cur.coerceIn(0.02f, 1.0f)
+        val sys = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+        }.getOrDefault(128)
+        return (sys / 255f).coerceIn(0.02f, 1.0f)
+    }
+
+    fun setWindowBrightness(fraction: Float) {
+        val window = (context as? Activity)?.window ?: return
+        val lp = window.attributes
+        lp.screenBrightness = fraction.coerceIn(0.02f, 1.0f)
+        window.attributes = lp
+    }
+
     val exoPlayer = remember {
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                30_000, // minBufferMs：提前缓冲更多，降低网盘波动卡顿
+                90_000, // maxBufferMs
+                2_500,  // bufferForPlaybackMs
+                5_000,  // bufferForPlaybackAfterRebufferMs
+            )
+            .build()
         ExoPlayer.Builder(
             context,
             DefaultRenderersFactory(context).setEnableDecoderFallback(true),
-        ).build()
+        )
+            .setLoadControl(loadControl)
+            .build()
+    }
+
+    fun capturePlaybackSnapshot(force: Boolean = false) {
+        val sess = latestSession
+        val entry = sess.playlist.getOrNull(currentIndex) ?: return
+        val pv = playerViewRef ?: return
+        if (exoPlayer.playbackState != Player.STATE_READY) return
+        val pos = exoPlayer.currentPosition
+        if (pos < 800L && (!force || pos < 500L)) return
+        val videoSize = exoPlayer.videoSize
+        if (videoSize.width <= 0 || videoSize.height <= 0) return
+        val now = System.currentTimeMillis()
+        if (!force && capturedSnapshotForKey == entry.key && now - lastSnapshotCaptureMs < 15_000L) return
+
+        val surfaceView = pv.videoSurfaceView ?: return
+        val scale = minOf(480f / videoSize.width.toFloat(), 270f / videoSize.height.toFloat(), 1f)
+        val targetW = (videoSize.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (videoSize.height * scale).toInt().coerceAtLeast(1)
+        val dur = exoPlayer.duration.coerceAtLeast(0L)
+
+        when {
+            surfaceView is TextureView && surfaceView.isAvailable -> {
+                val bmp = runCatching { surfaceView.getBitmap(targetW, targetH) }.getOrNull() ?: return
+                lastSnapshotCaptureMs = now
+                capturedSnapshotForKey = entry.key
+                thumbEngine.savePlayerSnapshotAsync(
+                    entry = entry,
+                    rawBitmap = bmp,
+                    durationMs = dur,
+                    width = videoSize.width,
+                    height = videoSize.height,
+                    onSaved = { latestOnThumbSnapshotSaved(entry.key) },
+                )
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                surfaceView is SurfaceView &&
+                surfaceView.holder.surface?.isValid == true -> {
+                val bmp = runCatching {
+                    Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                }.getOrNull() ?: return
+                lastSnapshotCaptureMs = now
+                capturedSnapshotForKey = entry.key
+                runCatching {
+                    PixelCopy.request(
+                        surfaceView,
+                        bmp,
+                        { copyResult ->
+                            if (copyResult == PixelCopy.SUCCESS) {
+                                thumbEngine.savePlayerSnapshotAsync(
+                                    entry = entry,
+                                    rawBitmap = bmp,
+                                    durationMs = dur,
+                                    width = videoSize.width,
+                                    height = videoSize.height,
+                                    onSaved = { latestOnThumbSnapshotSaved(entry.key) },
+                                )
+                            } else {
+                                if (!bmp.isRecycled) bmp.recycle()
+                            }
+                        },
+                        mainHandler,
+                    )
+                }.onFailure {
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+            }
+        }
     }
 
     fun saveCurrentProgress() {
@@ -202,8 +372,35 @@ fun PlayerScreen(
                 parentUriString = sess.parentUriString,
                 sizeBytes = entry.sizeBytes,
                 lastModified = entry.lastModified,
+                remoteThumbUrl = entry.remoteThumbUrl,
             )
         )
+    }
+
+    fun togglePlayPause() {
+        if (exoPlayer.playbackState == Player.STATE_ENDED) {
+            exoPlayer.seekTo(0)
+            exoPlayer.play()
+        } else {
+            exoPlayer.playWhenReady = !exoPlayer.playWhenReady
+        }
+        showOsd = true
+        restartOsdTimer()
+    }
+
+    fun seekRelativeMs(deltaMs: Long) {
+        val dur = exoPlayer.duration
+        if (dur <= 0L) return
+        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, (dur - 1000L).coerceAtLeast(0L))
+        exoPlayer.seekTo(target)
+        positionMs = target
+        showHint(if (deltaMs >= 0) "快进 ${deltaMs / 1000L} 秒" else "快退 ${-deltaMs / 1000L} 秒", 1000L)
+    }
+
+    fun exitPlayerNow() {
+        capturePlaybackSnapshot(force = true)
+        saveCurrentProgress()
+        onExit()
     }
 
     fun loadExternalSubtitle(sub: SubtitleEntry, entry: MediaEntry) {
@@ -265,10 +462,13 @@ fun PlayerScreen(
 
     fun switchEpisode(newIndex: Int, explicitSeekMs: Long? = null) {
         if (newIndex !in episodes.indices) return
+        capturePlaybackSnapshot(force = false)
         saveCurrentProgress()
         countdownSec = 0
         cancelSeek()
         currentIndex = newIndex
+        capturedSnapshotForKey = null
+        lastSnapshotCaptureMs = 0L
         val entry = episodes[newIndex]
         activeExternalSub = null
         externalCues = emptyList()
@@ -284,22 +484,29 @@ fun PlayerScreen(
             ?: saved?.let { resumePosition(it.positionMs, it.durationMs) }
             ?: 0L
         resolveStreamJob?.cancel()
+        val isQuarkEntry = entry.uriString.startsWith("quark://", ignoreCase = true)
         val isRemote = entry.uriString.startsWith("http://", ignoreCase = true) ||
             entry.uriString.startsWith("https://", ignoreCase = true) ||
             entry.uriString.startsWith("alist://", ignoreCase = true) ||
-            entry.uriString.startsWith("quark://", ignoreCase = true)
+            isQuarkEntry
+        activeStreamLabel = null
+        networkSpeedBytesPerSec = 0L
+        bytesTransferredCounter.set(0L)
         if (isRemote) {
             resolveStreamJob = scope.launch {
-                val resolved = repository.resolvePlayableStream(entry.uriString)
+                val resolved = repository.resolvePlayableStream(entry.uriString, quarkMethodOverride)
                 if (latestSession.playlist.getOrNull(currentIndex)?.key != entry.key) return@launch
                 if (!resolved.url.startsWith("http://", true) && !resolved.url.startsWith("https://", true)) {
                     showHint("无法获取播放地址，请在「存储空间」检查账号或密码", 5000L)
                     return@launch
                 }
+                activeStreamLabel = resolved.streamLabel
+                activeIsQuarkStreaming = resolved.streamLabel?.contains("转码") == true
                 val httpFactory = DefaultHttpDataSource.Factory()
                     .setAllowCrossProtocolRedirects(true)
                     .setConnectTimeoutMs(10_000)
-                    .setReadTimeoutMs(20_000)
+                    .setReadTimeoutMs(25_000)
+                    .setTransferListener(transferListener)
                 if (resolved.headers.isNotEmpty()) {
                     httpFactory.setDefaultRequestProperties(resolved.headers)
                 }
@@ -336,6 +543,7 @@ fun PlayerScreen(
                     parentUriString = latestSession.parentUriString,
                     sizeBytes = entry.sizeBytes,
                     lastModified = entry.lastModified,
+                    remoteThumbUrl = entry.remoteThumbUrl,
                 )
             )
         }
@@ -362,6 +570,7 @@ fun PlayerScreen(
 
     DisposableEffect(Unit) {
         val window = (context as? Activity)?.window
+        val initialWindowBrightness = window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val controller = window?.let { WindowCompat.getInsetsController(it, hostView) }
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -372,12 +581,14 @@ fun PlayerScreen(
                 isPlaying = playing
                 if (playing) restartOsdTimer()
                 else {
+                    capturePlaybackSnapshot(force = false)
                     hideOsdJob?.cancel()
                     if (!showDrawer && activePanel == null) showOsd = true
                 }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                 } else if (playbackState == Player.STATE_ENDED) {
@@ -396,6 +607,7 @@ fun PlayerScreen(
                                 parentUriString = sess.parentUriString,
                                 sizeBytes = entry.sizeBytes,
                                 lastModified = entry.lastModified,
+                                remoteThumbUrl = entry.remoteThumbUrl,
                             )
                         )
                     }
@@ -429,6 +641,11 @@ fun PlayerScreen(
             latestSaveCurrentProgress()
             exoPlayer.removeListener(listener)
             exoPlayer.release()
+            window?.let { w ->
+                val lp = w.attributes
+                lp.screenBrightness = initialWindowBrightness
+                w.attributes = lp
+            }
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             controller?.show(WindowInsetsCompat.Type.systemBars())
         }
@@ -450,18 +667,39 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(isBuffering) {
+        if (isBuffering) {
+            delay(450L)
+            showBufferingOverlay = true
+        } else {
+            showBufferingOverlay = false
+        }
+    }
+
     LaunchedEffect(exoPlayer) {
         var tickCount = 0
+        var lastSpeedSampleAt = System.currentTimeMillis()
         while (true) {
             val dur = exoPlayer.duration.coerceAtLeast(0L)
             if (dur > 0L) durationMs = dur
             if (seekTargetMs == null) {
                 positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             }
+            val now = System.currentTimeMillis()
+            val elapsedMs = now - lastSpeedSampleAt
+            if (elapsedMs >= 1000L) {
+                val bytes = bytesTransferredCounter.getAndSet(0L)
+                networkSpeedBytesPerSec = (bytes * 1000L) / elapsedMs
+                lastSpeedSampleAt = now
+            }
             tickCount++
+            if (tickCount == 8 && isPlaying && capturedSnapshotForKey != currentEntry?.key) {
+                capturePlaybackSnapshot(force = false)
+            }
             if (tickCount >= 50 && isPlaying) {
                 tickCount = 0
                 saveCurrentProgress()
+                capturePlaybackSnapshot(force = false)
             }
             delay(if (activeExternalSub != null) 180L else 350L)
         }
@@ -475,7 +713,15 @@ fun PlayerScreen(
             }
             activePanel != null -> {
                 activePanel = null
-                showDrawer = true
+                if (panelOpenedFromDrawer) {
+                    showDrawer = true
+                } else {
+                    reclaimRootFocus()
+                }
+            }
+            touchLocked -> {
+                showLockBtnTemporarily()
+                showHint("屏幕已锁定，请先点击解锁", 1800L)
             }
             countdownSec > 0 -> {
                 countdownSec = 0
@@ -484,10 +730,7 @@ fun PlayerScreen(
             seekTargetMs != null -> cancelSeek()
             showDrawer -> closeOverlaysAndRefocus()
             showOsd -> showOsd = false
-            System.currentTimeMillis() - lastBackMs < 2000L -> {
-                saveCurrentProgress()
-                onExit()
-            }
+            System.currentTimeMillis() - lastBackMs < 2000L -> exitPlayerNow()
             else -> {
                 lastBackMs = System.currentTimeMillis()
                 showHint("再按一次返回键退出播放", 2000L)
@@ -620,7 +863,7 @@ fun PlayerScreen(
     ) {
         val bottomPaddingDp = (maxHeight * (subBottomPercent / 100f)).coerceAtLeast(16.dp)
 
-        // ExoPlayer 视频画面（纯 TV 无触摸手势层干扰）
+        // ExoPlayer 视频画面
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -632,10 +875,202 @@ fun PlayerScreen(
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     player = exoPlayer
                     this.resizeMode = resizeMode
+                    playerViewRef = this
                 }
             },
-            update = { pv -> pv.resizeMode = resizeMode },
+            update = { pv ->
+                pv.resizeMode = resizeMode
+                playerViewRef = pv
+            },
             modifier = Modifier.fillMaxSize(),
+        )
+
+        // 全屏触摸手势层（位于视频之上、控制栏与弹窗之下；不拦截 TV 遥控器按键）
+        val latestTouchLocked by rememberUpdatedState(touchLocked)
+        val latestShowDrawer by rememberUpdatedState(showDrawer)
+        val latestActivePanel by rememberUpdatedState(activePanel)
+        val latestShowKeyframe by rememberUpdatedState(showKeyframeDialog)
+        val latestIsPlaying by rememberUpdatedState(isPlaying)
+        val latestSpeed by rememberUpdatedState(speed)
+        val latestDurationMs by rememberUpdatedState(durationMs)
+        val latestPositionMs by rememberUpdatedState(positionMs)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onPress = {
+                            if (latestTouchLocked || latestShowDrawer || latestActivePanel != null || latestShowKeyframe) {
+                                return@detectTapGestures
+                            }
+                            suppressNextTap = false
+                            val savedSpeed = latestSpeed
+                            var boosted = false
+                            longPressBoostJob?.cancel()
+                            longPressBoostJob = scope.launch {
+                                delay(450L)
+                                if (!isDragGestureActive && latestIsPlaying && !latestTouchLocked) {
+                                    boosted = true
+                                    suppressNextTap = true
+                                    val targetSpeed = if (savedSpeed >= 2f) 3f else 2f
+                                    exoPlayer.setPlaybackSpeed(targetSpeed)
+                                    hideHudJob?.cancel()
+                                    gestureHud = GestureHudState(
+                                        type = GestureHudType.SPEED_BOOST,
+                                        label = "${targetSpeed}x 倍速播放中（松开恢复）",
+                                    )
+                                }
+                            }
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                longPressBoostJob?.cancel()
+                                if (boosted) {
+                                    exoPlayer.setPlaybackSpeed(savedSpeed)
+                                    gestureHud = null
+                                }
+                            }
+                        },
+                        onTap = {
+                            if (latestShowDrawer || latestActivePanel != null || latestShowKeyframe) return@detectTapGestures
+                            if (suppressNextTap) {
+                                suppressNextTap = false
+                                return@detectTapGestures
+                            }
+                            if (latestTouchLocked) {
+                                showLockBtnTemporarily()
+                                return@detectTapGestures
+                            }
+                            showOsd = !showOsd
+                            if (showOsd) restartOsdTimer()
+                        },
+                        onDoubleTap = { offset ->
+                            if (latestTouchLocked || latestShowDrawer || latestActivePanel != null || latestShowKeyframe) {
+                                return@detectTapGestures
+                            }
+                            if (suppressNextTap) {
+                                suppressNextTap = false
+                                return@detectTapGestures
+                            }
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            when {
+                                offset.x < w * 0.30f -> seekRelativeMs(-10_000L)
+                                offset.x > w * 0.70f -> seekRelativeMs(10_000L)
+                                else -> togglePlayPause()
+                            }
+                        },
+                    )
+                }
+                .pointerInput(Unit) {
+                    val touchSlop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (latestTouchLocked || latestShowDrawer || latestActivePanel != null || latestShowKeyframe) {
+                            return@awaitEachGesture
+                        }
+                        var totalDx = 0f
+                        var totalDy = 0f
+                        var mode = 0 // 0=none, 1=seek, 2=brightness, 3=volume
+                        var dragStartPosMs = 0L
+                        var pendingSeekTarget = 0L
+                        var startBrightness = 0.5f
+                        var startVolFrac = 0.5f
+                        var lastAppliedVol = -1
+                        var cancelled = false
+
+                        val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val activePointers = event.changes.filter { it.pressed }
+                            if (activePointers.isEmpty()) break
+                            if (activePointers.size > 1) {
+                                cancelled = true
+                                if (mode == 1) cancelSeek()
+                                break
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val delta = change.positionChange()
+                            totalDx += delta.x
+                            totalDy += delta.y
+
+                            if (mode == 0 && (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop)) {
+                                longPressBoostJob?.cancel()
+                                isDragGestureActive = true
+                                mode = when {
+                                    abs(totalDx) > abs(totalDy) -> {
+                                        dragStartPosMs = seekTargetMs ?: latestPositionMs
+                                        pendingSeekTarget = dragStartPosMs
+                                        showOsd = true
+                                        1
+                                    }
+                                    down.position.x < size.width / 2f -> {
+                                        startBrightness = readCurrentBrightness()
+                                        2
+                                    }
+                                    else -> {
+                                        val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                                        lastAppliedVol = curVol
+                                        startVolFrac = curVol.toFloat() / maxVol.toFloat()
+                                        3
+                                    }
+                                }
+                            }
+
+                            if (mode != 0) {
+                                change.consume()
+                                when (mode) {
+                                    1 -> {
+                                        val dur = latestDurationMs
+                                        if (dur > 0L && size.width > 0) {
+                                            val rangeMs = minOf(dur, 180_000L).toFloat()
+                                            val target = (dragStartPosMs + (totalDx / size.width.toFloat()) * rangeMs)
+                                                .toLong()
+                                                .coerceIn(0L, (dur - 1000L).coerceAtLeast(0L))
+                                            pendingSeekTarget = target
+                                            seekTargetMs = target
+                                            requestScrubThumb(target)
+                                        }
+                                    }
+                                    2 -> {
+                                        val h = (size.height.toFloat() * 0.72f).coerceAtLeast(1f)
+                                        val frac = (startBrightness - totalDy / h).coerceIn(0.02f, 1.0f)
+                                        setWindowBrightness(frac)
+                                        hideHudJob?.cancel()
+                                        gestureHud = GestureHudState(
+                                            type = GestureHudType.BRIGHTNESS,
+                                            fraction = frac,
+                                            label = "${(frac * 100f).roundToInt()}%",
+                                        )
+                                    }
+                                    3 -> {
+                                        val h = (size.height.toFloat() * 0.72f).coerceAtLeast(1f)
+                                        val frac = (startVolFrac - totalDy / h).coerceIn(0f, 1f)
+                                        val targetVol = (frac * maxVol).roundToInt().coerceIn(0, maxVol)
+                                        if (targetVol != lastAppliedVol) {
+                                            lastAppliedVol = targetVol
+                                            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                        }
+                                        hideHudJob?.cancel()
+                                        gestureHud = GestureHudState(
+                                            type = GestureHudType.VOLUME,
+                                            fraction = frac,
+                                            label = "${(frac * 100f).roundToInt()}%",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (mode == 1 && !cancelled) {
+                            applySeekCommit(pendingSeekTarget)
+                        } else if (mode == 2 || mode == 3) {
+                            hideGestureHudSoon()
+                        }
+                        isDragGestureActive = false
+                    }
+                },
         )
 
         // 高清字幕渲染层
@@ -684,17 +1119,70 @@ fun PlayerScreen(
             }
         }
 
+        val isCurrentQuark = currentEntry?.uriString?.startsWith("quark://", ignoreCase = true) == true
+        val isCurrentRemote = isCurrentQuark ||
+            currentEntry?.uriString?.startsWith("alist://", ignoreCase = true) == true ||
+            currentEntry?.uriString?.startsWith("http://", ignoreCase = true) == true ||
+            currentEntry?.uriString?.startsWith("https://", ignoreCase = true) == true
+        val speedText = if (isCurrentRemote && (networkSpeedBytesPerSec > 0L || showBufferingOverlay)) {
+            formatTransferSpeed(networkSpeedBytesPerSec)
+        } else null
+        val toggleQuarkMode: () -> Unit = {
+            val nextMode = if (activeIsQuarkStreaming) "download" else "streaming"
+            quarkMethodOverride = nextMode
+            val resumeAt = exoPlayer.currentPosition.coerceAtLeast(0L)
+            showHint(if (nextMode == "streaming") "正在切换夸克转码流畅模式…" else "正在切换夸克原画直链…", 2000L)
+            switchEpisode(currentIndex, resumeAt)
+        }
+
+        // 亮度 / 音量 / 长按倍速 悬浮指示器
+        GestureHudOverlay(state = gestureHud)
+
+        // 缓冲进度 + 实时网速诊断浮层（避开手势亮度/音量 HUD）
+        BufferingIndicatorOverlay(
+            visible = showBufferingOverlay && gestureHud == null && !showDrawer && activePanel == null,
+            speedText = speedText,
+            streamLabel = activeStreamLabel,
+            showQuarkSwitchHint = isCurrentQuark && !activeIsQuarkStreaming && networkSpeedBytesPerSec < 600 * 1024L,
+            onSwitchToStreaming = if (isCurrentQuark && !activeIsQuarkStreaming) toggleQuarkMode else null,
+            modifier = Modifier.align(Alignment.Center),
+        )
+
+        // 锁屏后点击屏幕显示的解锁按钮
+        TouchLockOverlayButton(
+            visible = touchLocked && showLockButton,
+            onUnlock = {
+                touchLocked = false
+                showLockButton = false
+                hideLockBtnJob?.cancel()
+                showOsd = true
+                restartOsdTimer()
+                showHint("已解除屏幕锁定", 1200L)
+            },
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 24.dp),
+        )
+
         // 播完自动连播倒计时条
         AutoNextCountdownBanner(
             countdown = countdownSec,
+            onPlayNextNow = {
+                countdownSec = 0
+                switchEpisode(currentIndex + 1)
+            },
+            onCancel = {
+                countdownSec = 0
+                showHint("已取消自动播放")
+            },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 86.dp),
         )
 
-        // 纯 TV 遥控器底部 OSD + 悬浮缩略图预览
+        // TV 遥控器 + 触摸双模底部 OSD + 悬浮缩略图预览
         TvPlayerOsdBar(
-            visible = showOsd && !showDrawer && activePanel == null,
+            visible = showOsd && !touchLocked && !showDrawer && activePanel == null,
             title = currentEntry?.name ?: "",
             episodeIndex = currentIndex,
             episodeCount = episodes.size,
@@ -704,6 +1192,40 @@ fun PlayerScreen(
             seekPreviewBitmap = seekThumbBitmap,
             isPlaying = isPlaying,
             speed = speed,
+            speedText = speedText,
+            streamLabel = activeStreamLabel,
+            isQuarkStream = isCurrentQuark,
+            isQuarkStreaming = activeIsQuarkStreaming,
+            onToggleQuarkMode = if (isCurrentQuark) toggleQuarkMode else null,
+            onBack = { exitPlayerNow() },
+            onTogglePlayPause = { togglePlayPause() },
+            onPrevEpisode = { switchEpisode(currentIndex - 1) },
+            onNextEpisode = { switchEpisode(currentIndex + 1) },
+            onSeekScrub = { targetMs ->
+                commitSeekJob?.cancel()
+                seekTargetMs = targetMs
+                requestScrubThumb(targetMs)
+            },
+            onSeekCommit = { targetMs -> applySeekCommit(targetMs) },
+            onSeekCancel = { cancelSeek() },
+            onOpenDrawer = {
+                seekTargetMs?.let { applySeekCommit(it) }
+                showOsd = false
+                showDrawer = true
+            },
+            onOpenPanel = { panel ->
+                seekTargetMs?.let { applySeekCommit(it) }
+                panelOpenedFromDrawer = false
+                showOsd = false
+                activePanel = panel
+            },
+            onToggleLock = {
+                touchLocked = true
+                showOsd = false
+                showLockBtnTemporarily()
+                showHint("已锁定触摸，点击屏幕解锁按钮恢复", 1800L)
+            },
+            onInteraction = { restartOsdTimer() },
         )
 
         // 夸克网盘风格下键缩略图选集抽屉
@@ -725,6 +1247,7 @@ fun PlayerScreen(
             onPrevEpisode = { switchEpisode(currentIndex - 1) },
             onNextEpisode = { switchEpisode(currentIndex + 1) },
             onOpenPanel = { panel ->
+                panelOpenedFromDrawer = true
                 showDrawer = false
                 activePanel = panel
             },
@@ -737,10 +1260,21 @@ fun PlayerScreen(
                 exoPlayer.play()
                 closeOverlaysAndRefocus()
             },
+            onDismiss = { closeOverlaysAndRefocus() },
         )
 
-        // 右侧设置面板（纯 D-Pad 操作，左/右键直调字幕参数）
-        SidePanelOverlay(panelType = activePanel) { type, firstFocus ->
+        // 右侧设置面板（支持触摸与 D-Pad，左/右键直调字幕参数）
+        SidePanelOverlay(
+            panelType = activePanel,
+            onDismiss = {
+                activePanel = null
+                if (panelOpenedFromDrawer) {
+                    showDrawer = true
+                } else {
+                    reclaimRootFocus()
+                }
+            },
+        ) { type, firstFocus ->
             when (type) {
                 PlayerPanelType.SPEED -> {
                     listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f).forEachIndexed { idx, s ->
@@ -935,4 +1469,11 @@ private fun buildTrackRows(
         }
     }
     return rows
+}
+
+private fun formatTransferSpeed(bytesPerSec: Long): String = when {
+    bytesPerSec >= 1024L * 1024L -> "%.1f MB/s".format(bytesPerSec / (1024.0 * 1024.0))
+    bytesPerSec >= 1024L -> "${bytesPerSec / 1024L} KB/s"
+    bytesPerSec > 0L -> "$bytesPerSec B/s"
+    else -> "0 KB/s"
 }

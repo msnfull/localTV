@@ -3,6 +3,7 @@ package com.example
 import com.example.core.AlistClient
 import com.example.core.PlaybackProgress
 import com.example.core.QuarkTvClient
+import com.example.core.RemoteThumbPolicy
 import com.example.core.SavedSource
 import com.example.core.StorageAccount
 import com.example.core.StorageProtocol
@@ -15,6 +16,8 @@ import com.example.core.formatFileSize
 import com.example.core.formatSeekDelta
 import com.example.core.formatTime
 import com.example.core.frameScore
+import com.example.core.isLanHttpUrl
+import com.example.core.isRemoteMediaUri
 import com.example.core.isUriUnderSource
 import com.example.core.matchSubtitles
 import com.example.core.naturalOrder
@@ -24,6 +27,7 @@ import com.example.core.resolveFolderDisplayPath
 import com.example.core.resumePosition
 import com.example.core.scrubBucketMs
 import com.example.core.seekStep
+import com.example.core.shouldAutoExtractVideoFrame
 import com.example.core.stableThumbKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -390,5 +394,44 @@ class LocalTvLogicTest {
         assertTrue(isUriUnderSource(folderUri, qRoot))
         assertEquals("我的夸克", resolveFolderDisplayPath("quark://q1/0", listOf(qRoot)))
         assertEquals("我的夸克 / BBC 字母+4K", resolveFolderDisplayPath(folderUri, listOf(qRoot)))
+    }
+
+    @Test
+    fun `remote thumbnail policy protects quark and gates webdav and alist properly`() {
+        assertFalse(isRemoteMediaUri("file:///storage/emulated/0/Movies/a.mp4"))
+        assertFalse(isRemoteMediaUri("content://com.android.externalstorage.documents/tree/primary%3AMovies"))
+        assertTrue(isRemoteMediaUri("http://192.168.1.10:5244/dav/a.mp4"))
+        assertTrue(isRemoteMediaUri("https://nas.example.com/a.mp4"))
+        assertTrue(isRemoteMediaUri("alist://acc1/Movies/a.mp4"))
+        assertTrue(isRemoteMediaUri("quark://q1/fid1/a.mp4"))
+
+        assertTrue(isLanHttpUrl("http://192.168.1.10:5244/dav/a.mp4"))
+        assertTrue(isLanHttpUrl("http://10.0.0.5/a.mp4"))
+        assertTrue(isLanHttpUrl("http://172.16.5.4/a.mp4"))
+        assertTrue(isLanHttpUrl("http://nas.local:8080/a.mp4"))
+        assertTrue(isLanHttpUrl("http://localhost:5244/a.mp4"))
+        assertFalse(isLanHttpUrl("http://172.32.0.1/a.mp4"))
+        assertFalse(isLanHttpUrl("https://161.33.213.126:5244/dav/a.mp4"))
+        assertFalse(isLanHttpUrl("https://cdn.quark.cn/video.mp4"))
+
+        // Local always allowed regardless of policy
+        assertTrue(shouldAutoExtractVideoFrame("file:///a.mp4", RemoteThumbPolicy.OFF))
+        assertTrue(shouldAutoExtractVideoFrame("content://a/1", RemoteThumbPolicy.OFF))
+
+        // Quark always disallowed from auto frame extraction
+        assertFalse(shouldAutoExtractVideoFrame("quark://q1/fid1/a.mp4", RemoteThumbPolicy.OFF))
+        assertFalse(shouldAutoExtractVideoFrame("quark://q1/fid1/a.mp4", RemoteThumbPolicy.LAN_ONLY))
+        assertFalse(shouldAutoExtractVideoFrame("quark://q1/fid1/a.mp4", RemoteThumbPolicy.ALL))
+
+        // WebDAV / Alist respect policy
+        val lanDav = "http://192.168.1.10:5244/dav/a.mkv"
+        val wanDav = "https://161.33.213.126:5244/dav/a.mkv"
+        assertFalse(shouldAutoExtractVideoFrame(lanDav, RemoteThumbPolicy.OFF))
+        assertTrue(shouldAutoExtractVideoFrame(lanDav, RemoteThumbPolicy.LAN_ONLY))
+        assertFalse(shouldAutoExtractVideoFrame(wanDav, RemoteThumbPolicy.LAN_ONLY))
+        assertTrue(shouldAutoExtractVideoFrame(wanDav, RemoteThumbPolicy.ALL))
+
+        assertTrue(shouldAutoExtractVideoFrame("alist://a1/m.mkv", RemoteThumbPolicy.LAN_ONLY, "http://192.168.1.10:5244"))
+        assertFalse(shouldAutoExtractVideoFrame("alist://a1/m.mkv", RemoteThumbPolicy.LAN_ONLY, "https://list.example.com"))
     }
 }

@@ -37,6 +37,7 @@ data class QuarkEntry(
     val sizeBytes: Long,
     val lastModified: Long,
     val category: Int,
+    val thumbnailUrl: String? = null,
 )
 
 data class QuarkReqSign(
@@ -442,6 +443,11 @@ object QuarkTvClient {
                 val size = item.optLong("size", 0L)
                 val updatedAt = item.optLong("updated_at", 0L)
                 val category = item.optInt("category", 0)
+                val thumbUrl = item.optString("thumbnail_url")
+                    .ifBlank { item.optString("big_thumbnail") }
+                    .ifBlank { item.optString("thumbnail") }
+                    .trim()
+                    .takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
                 out += QuarkEntry(
                     uriString = buildQuarkUri(account.id, fid, name),
                     fid = fid,
@@ -450,6 +456,7 @@ object QuarkTvClient {
                     sizeBytes = size,
                     lastModified = updatedAt,
                     category = category,
+                    thumbnailUrl = thumbUrl,
                 )
             }
             if ((pageIndex + 1).toLong() * pageSize >= totalCount) break
@@ -459,9 +466,14 @@ object QuarkTvClient {
     }
 
     /** 解析夸克TV 播放/下载直链（供 ExoPlayer / ThumbnailEngine / 字幕直接拉取） */
-    fun resolveStreamBlocking(account: StorageAccount, fid: String): ResolvedStream? {
+    fun resolveStreamBlocking(
+        account: StorageAccount,
+        fid: String,
+        methodOverride: String? = null,
+    ): ResolvedStream? {
         val headers = mapOf("User-Agent" to USER_AGENT)
-        val preferStreaming = account.quarkLinkMethod == "streaming"
+        val effectiveMethod = methodOverride ?: account.quarkLinkMethod
+        val preferStreaming = effectiveMethod == "streaming"
 
         fun tryDownload(): ResolvedStream? {
             val res = executeApiGetBlocking(
@@ -480,7 +492,7 @@ object QuarkTvClient {
                 ?.optString("download_url")
                 ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
                 ?: return null
-            return ResolvedStream(url = url, headers = headers)
+            return ResolvedStream(url = url, headers = headers, streamLabel = "夸克原画")
         }
 
         fun tryStreaming(): ResolvedStream? {
@@ -499,20 +511,33 @@ object QuarkTvClient {
                 ?.optJSONObject("data")
                 ?.optJSONArray("video_info")
                 ?: return null
-            val rank = mapOf("4k" to 6, "2k" to 5, "super" to 4, "high" to 3, "normal" to 2, "low" to 1)
+            // 流畅模式优先选 super(1080p) / high(720p) / normal，避免被高码率 4k/2k 拖慢
+            val smoothRank = mapOf("super" to 6, "high" to 5, "normal" to 4, "2k" to 3, "4k" to 2, "low" to 1)
+            val labelMap = mapOf(
+                "4k" to "4K",
+                "2k" to "2K",
+                "super" to "超清",
+                "high" to "高清",
+                "normal" to "标清",
+                "low" to "省流",
+            )
             var bestUrl: String? = null
             var bestRank = -1
+            var bestResName = ""
             for (i in 0 until arr.length()) {
                 val info = arr.optJSONObject(i) ?: continue
                 val u = info.optString("url")
                 if (!u.startsWith("http://", true) && !u.startsWith("https://", true)) continue
-                val r = rank[info.optString("resolution").lowercase()] ?: 0
+                val resKey = info.optString("resolution").lowercase()
+                val r = smoothRank[resKey] ?: 0
                 if (r > bestRank) {
                     bestRank = r
                     bestUrl = u
+                    bestResName = labelMap[resKey] ?: resKey.uppercase()
                 }
             }
-            return bestUrl?.let { ResolvedStream(url = it, headers = headers) }
+            val label = if (bestResName.isNotBlank()) "夸克转码 · $bestResName" else "夸克转码"
+            return bestUrl?.let { ResolvedStream(url = it, headers = headers, streamLabel = label) }
         }
 
         return if (preferStreaming) {

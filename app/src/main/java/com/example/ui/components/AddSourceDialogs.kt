@@ -23,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,7 +97,9 @@ fun TvAddFolderDialog(
                 .padding(16.dp),
         ) {
             Column(
-                modifier = Modifier.padding(22.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -107,7 +112,6 @@ fun TvAddFolderDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(2.dp))
 
                 if (onSelectQuarkQr != null) {
                     AddOptionCard(
@@ -154,6 +158,158 @@ fun TvAddFolderDialog(
 }
 
 @Composable
+internal fun AutoAddSubfoldersCheckbox(
+    checked: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    Surface(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .tvFocusable(
+                shape = shape,
+                isSelected = false,
+                focusedScale = 1.02f,
+                onFocusStateChange = { focused = it },
+                onClick = onToggle,
+            )
+            .clip(shape)
+            .clickable(onClick = onToggle),
+        shape = shape,
+        color = when {
+            focused -> MaterialTheme.colorScheme.primaryContainer
+            else -> Color.Transparent
+        },
+    ) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = null,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = MaterialTheme.colorScheme.primary,
+                    checkmarkColor = MaterialTheme.colorScheme.onPrimary,
+                    uncheckedColor = if (focused) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            )
+            Text(
+                text = "自动添加子文件夹",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = if (focused) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+            )
+            Text(
+                text = if (checked) "（同时添加直接子文件夹）" else "（默认仅添加当前文件夹）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun ConfirmAddFolderDialog(
+    folderName: String,
+    onConfirm: (autoAddSubfolders: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var autoAddSubfolders by remember { mutableStateOf(false) }
+    val confirmFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { confirmFocus.requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.56f)
+                .padding(16.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = LocalIcons.FolderOpen,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Text(
+                        text = "确认添加文件夹",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Text(
+                    text = folderName,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                AutoAddSubfoldersCheckbox(
+                    checked = autoAddSubfolders,
+                    onToggle = { autoAddSubfolders = !autoAddSubfolders },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("saf_confirm_auto_subfolders"),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    DialogActionButton(
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        label = "取消",
+                        primary = false,
+                        enabled = true,
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("saf_confirm_cancel_button"),
+                    )
+                    DialogActionButton(
+                        icon = Icons.Outlined.Check,
+                        label = "确定添加",
+                        primary = true,
+                        enabled = true,
+                        onClick = { onConfirm(autoAddSubfolders) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(confirmFocus)
+                            .testTag("saf_confirm_add_button"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AddOptionCard(
     icon: ImageVector,
     title: String,
@@ -178,7 +334,7 @@ private fun AddOptionCard(
         color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -237,12 +393,13 @@ private data class PickerCrumb(
 fun TvSubfolderPickerDialog(
     rootSources: List<SavedSource>,
     repository: LocalStorageRepository,
-    onPinFolder: (uriString: String, displayName: String, isSafTree: Boolean) -> Unit,
+    onPinFolder: (uriString: String, displayName: String, isSafTree: Boolean, autoAddSubfolders: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val stack = remember { mutableStateListOf<PickerCrumb>() }
     var subFolders by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    var autoAddSubfolders by remember { mutableStateOf(false) }
     val current = stack.lastOrNull()
     val pinFocus = remember { FocusRequester() }
     val firstItemFocus = remember { FocusRequester() }
@@ -341,8 +498,15 @@ fun TvSubfolderPickerDialog(
                     }
                 }
 
-                // 当前在某个目录内时，提供大号聚焦的「添加当前文件夹」按钮
+                // 当前在某个目录内时，提供复选框与大号聚焦的「添加当前文件夹」按钮
                 if (current != null) {
+                    AutoAddSubfoldersCheckbox(
+                        checked = autoAddSubfolders,
+                        onToggle = { autoAddSubfolders = !autoAddSubfolders },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("picker_auto_subfolders_toggle"),
+                    )
                     var pinFocused by remember { mutableStateOf(false) }
                     val pinShape = RoundedCornerShape(12.dp)
                     Surface(
@@ -353,10 +517,14 @@ fun TvSubfolderPickerDialog(
                                 shape = pinShape,
                                 focusedScale = 1.02f,
                                 onFocusStateChange = { pinFocused = it },
-                                onClick = { onPinFolder(current.uriString, current.name, current.isSafTree) },
+                                onClick = {
+                                    onPinFolder(current.uriString, current.name, current.isSafTree, autoAddSubfolders)
+                                },
                             )
                             .clip(pinShape)
-                            .clickable { onPinFolder(current.uriString, current.name, current.isSafTree) }
+                            .clickable {
+                                onPinFolder(current.uriString, current.name, current.isSafTree, autoAddSubfolders)
+                            }
                             .testTag("pin_current_folder_button"),
                         shape = pinShape,
                         color = if (pinFocused) Color(0xFFFFCA6B) else MaterialTheme.colorScheme.primary,
@@ -374,7 +542,8 @@ fun TvSubfolderPickerDialog(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "添加当前文件夹「${current.name}」到首页",
+                                text = if (autoAddSubfolders) "添加「${current.name}」及直接子文件夹到首页"
+                                else "添加当前文件夹「${current.name}」到首页",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onPrimary,
                                 maxLines = 1,

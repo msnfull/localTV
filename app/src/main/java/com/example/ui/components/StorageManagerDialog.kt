@@ -72,7 +72,7 @@ import java.util.UUID
 fun StorageManagerDialog(
     accounts: List<StorageAccount>,
     onOpenAccount: (StorageAccount) -> Unit,
-    onSaveAccount: (StorageAccount) -> Unit,
+    onSaveAccount: (StorageAccount, autoAddSubfolders: Boolean) -> Unit,
     onDeleteAccount: (StorageAccount) -> Unit,
     onTestAccount: suspend (StorageAccount) -> Result<Pair<StorageProtocol, Int>>,
     onDismiss: () -> Unit,
@@ -285,9 +285,9 @@ fun StorageManagerDialog(
         StorageAccountEditDialog(
             initial = null,
             onTestAccount = onTestAccount,
-            onSave = { acc ->
+            onSave = { acc, autoSubs ->
                 showCreateDialog = false
-                onSaveAccount(acc)
+                onSaveAccount(acc, autoSubs)
             },
             onDismiss = { showCreateDialog = false },
         )
@@ -296,14 +296,16 @@ fun StorageManagerDialog(
     if (showQuarkQrDialog || rescanQuarkTarget != null) {
         QuarkQrLoginDialog(
             existingAccount = rescanQuarkTarget,
-            onLoginSuccess = { acc ->
+            onLoginSuccess = { acc, autoSubs ->
                 val isNew = rescanQuarkTarget == null
                 showQuarkQrDialog = false
                 rescanQuarkTarget = null
                 rowStatuses.remove(acc.id)
-                onSaveAccount(acc)
-                if (isNew && onOpenAccountAfterLogin != null) {
+                onSaveAccount(acc, autoSubs)
+                if (isNew && !autoSubs && onOpenAccountAfterLogin != null) {
                     onOpenAccountAfterLogin(acc)
+                } else if (isNew && autoSubs) {
+                    onDismiss()
                 }
             },
             onDismiss = {
@@ -317,10 +319,10 @@ fun StorageManagerDialog(
         StorageAccountEditDialog(
             initial = acc,
             onTestAccount = onTestAccount,
-            onSave = { updated ->
+            onSave = { updated, _ ->
                 editingAccount = null
                 rowStatuses.remove(updated.id)
-                onSaveAccount(updated)
+                onSaveAccount(updated, false)
             },
             onRescanQuark = if (acc.isQuarkTv) {
                 {
@@ -634,7 +636,7 @@ private fun StorageTopAction(
 fun StorageAccountEditDialog(
     initial: StorageAccount?,
     onTestAccount: suspend (StorageAccount) -> Result<Pair<StorageProtocol, Int>>,
-    onSave: (StorageAccount) -> Unit,
+    onSave: (StorageAccount, autoAddSubfolders: Boolean) -> Unit,
     onDismiss: () -> Unit,
     onRescanQuark: (() -> Unit)? = null,
 ) {
@@ -648,6 +650,7 @@ fun StorageAccountEditDialog(
     var protocol by remember(initial) { mutableStateOf(initial?.protocol ?: StorageProtocol.AUTO) }
     var quarkLinkMethod by remember(initial) { mutableStateOf(initial?.quarkLinkMethod?.ifBlank { "download" } ?: "download") }
     var detectedProtocol by remember(initial) { mutableStateOf<StorageProtocol?>(null) }
+    var autoAddSubfolders by remember(initial) { mutableStateOf(false) }
 
     var testing by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
@@ -909,6 +912,16 @@ fun StorageAccountEditDialog(
                     )
                 }
 
+                if (!isEdit) {
+                    AutoAddSubfoldersCheckbox(
+                        checked = autoAddSubfolders,
+                        onToggle = { autoAddSubfolders = !autoAddSubfolders },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("storage_auto_subfolders_checkbox"),
+                    )
+                }
+
                 Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -967,7 +980,7 @@ fun StorageAccountEditDialog(
                             } else {
                                 protocol
                             }
-                            onSave(buildCandidate(saveProto))
+                            onSave(buildCandidate(saveProto), !isEdit && autoAddSubfolders)
                         },
                         modifier = Modifier
                             .weight(1f)

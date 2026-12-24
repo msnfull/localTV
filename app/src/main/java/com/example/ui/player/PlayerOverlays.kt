@@ -11,8 +11,13 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,6 +27,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,23 +37,34 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -86,10 +104,392 @@ enum class PlayerPanelType(val title: String) {
     ASPECT("画面比例"),
 }
 
+enum class GestureHudType {
+    BRIGHTNESS,
+    VOLUME,
+    SPEED_BOOST,
+}
+
+data class GestureHudState(
+    val type: GestureHudType,
+    val fraction: Float = 0f,
+    val label: String = "",
+)
+
+@Composable
+fun GestureHudOverlay(
+    state: GestureHudState?,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = state != null && state.type == GestureHudType.SPEED_BOOST,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier.fillMaxSize(),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            state?.let { hud ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xE00D1117),
+                    tonalElevation = 8.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 42.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = LocalIcons.FastForward,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = hud.label,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = state != null && state.type != GestureHudType.SPEED_BOOST,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier.fillMaxSize(),
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            state?.let { hud ->
+                val icon = when (hud.type) {
+                    GestureHudType.BRIGHTNESS -> LocalIcons.Brightness
+                    GestureHudType.VOLUME -> if (hud.fraction <= 0.001f) LocalIcons.VolumeOff else LocalIcons.VolumeUp
+                    GestureHudType.SPEED_BOOST -> LocalIcons.FastForward
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xDC0D1117),
+                    tonalElevation = 8.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(120.dp)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.White.copy(alpha = 0.25f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(hud.fraction.coerceIn(0f, 1f))
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                        }
+                        Text(
+                            text = hud.label,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.widthIn(min = 42.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BufferingIndicatorOverlay(
+    visible: Boolean,
+    speedText: String?,
+    streamLabel: String?,
+    showQuarkSwitchHint: Boolean,
+    onSwitchToStreaming: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xDC0D1117),
+            tonalElevation = 8.dp,
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column {
+                        Text(
+                            text = buildString {
+                                append("正在缓冲")
+                                if (!speedText.isNullOrBlank()) append("  ·  $speedText")
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                        )
+                        if (!streamLabel.isNullOrBlank()) {
+                            Text(
+                                text = streamLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+                if (showQuarkSwitchHint) {
+                    Text(
+                        text = "传输偏慢（可能为夸克非会员限速）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.8f),
+                    )
+                    if (onSwitchToStreaming != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onSwitchToStreaming),
+                        ) {
+                            Text(
+                                text = "切换转码流畅模式试试",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TouchLockOverlayButton(
+    visible: Boolean,
+    onUnlock: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xD90D1117),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onUnlock)
+                .testTag("player_unlock_button"),
+        ) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = LocalIcons.Lock,
+                    contentDescription = "解锁屏幕",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "已锁屏 · 点击解锁",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TouchSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    seekPreviewTargetMs: Long?,
+    onSeekScrub: (Long) -> Unit,
+    onSeekCommit: (Long) -> Unit,
+    onSeekCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val latestDuration by rememberUpdatedState(durationMs)
+    val latestScrub by rememberUpdatedState(onSeekScrub)
+    val latestCommit by rememberUpdatedState(onSeekCommit)
+    val latestCancel by rememberUpdatedState(onSeekCancel)
+    var dragging by remember { mutableStateOf(false) }
+
+    val activePos = seekPreviewTargetMs ?: positionMs
+    val progressFraction = if (durationMs > 0L) (activePos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val dur = latestDuration
+                    if (dur > 0L && size.width > 0) {
+                        val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        latestCommit((dur * frac).toLong())
+                    }
+                }
+            }
+            .pointerInput(Unit) {
+                var lastTarget = 0L
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        val dur = latestDuration
+                        if (dur > 0L && size.width > 0) {
+                            dragging = true
+                            val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            lastTarget = (dur * frac).toLong()
+                            latestScrub(lastTarget)
+                        }
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        val dur = latestDuration
+                        if (dragging && dur > 0L && size.width > 0) {
+                            change.consume()
+                            val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            lastTarget = (dur * frac).toLong()
+                            latestScrub(lastTarget)
+                        }
+                    },
+                    onDragEnd = {
+                        if (dragging) {
+                            dragging = false
+                            latestCommit(lastTarget)
+                        }
+                    },
+                    onDragCancel = {
+                        if (dragging) {
+                            dragging = false
+                            latestCancel()
+                        }
+                    },
+                )
+            }
+            .testTag("player_seek_bar"),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val barWidthPx = constraints.maxWidth.toFloat()
+        val thumbSize = if (dragging || seekPreviewTargetMs != null) 18.dp else 14.dp
+        val thumbPx = with(androidx.compose.ui.platform.LocalDensity.current) { thumbSize.toPx() }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color.White.copy(alpha = 0.25f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progressFraction)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
+        if (durationMs > 0L) {
+            val rawOffset = (barWidthPx * progressFraction - thumbPx / 2f)
+                .coerceIn(0f, (barWidthPx - thumbPx).coerceAtLeast(0f))
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(rawOffset.roundToInt(), 0) }
+                    .size(thumbSize)
+                    .clip(CircleShape)
+                    .background(if (dragging) Color(0xFFFFCA6B) else MaterialTheme.colorScheme.primary),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OsdPillButton(
+    label: String,
+    icon: ImageVector? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0x88202836),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 38.dp)
+                .padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = Color.White,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 /**
- * 纯 TV 遥控器 OSD 进度条：
- * - 无焦点劫持（不再使用 Slider，纯展示高精度进度条）
- * - 左右键快进/快退时在正上方悬浮显示 16:9 实时预览缩略图与时间差 (+01:20 / -00:30)
+ * TV 遥控器 + 触摸双模 OSD 控制栏：
+ * - 顶部：返回按钮、标题、集数与实时时钟
+ * - 底部：可点击/拖拽的高精度进度条、播放/暂停、上/下集、锁屏、选集、倍速、字幕
+ * - 按钮不抢占 D-Pad 焦点，遥控器操作体验保持原样
  */
 @Composable
 fun TvPlayerOsdBar(
@@ -104,9 +504,24 @@ fun TvPlayerOsdBar(
     isPlaying: Boolean,
     speed: Float,
     modifier: Modifier = Modifier,
+    speedText: String? = null,
+    streamLabel: String? = null,
+    isQuarkStream: Boolean = false,
+    isQuarkStreaming: Boolean = false,
+    onToggleQuarkMode: (() -> Unit)? = null,
+    onBack: () -> Unit = {},
+    onTogglePlayPause: () -> Unit = {},
+    onPrevEpisode: () -> Unit = {},
+    onNextEpisode: () -> Unit = {},
+    onSeekScrub: (Long) -> Unit = {},
+    onSeekCommit: (Long) -> Unit = {},
+    onSeekCancel: () -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
+    onOpenPanel: (PlayerPanelType) -> Unit = {},
+    onToggleLock: () -> Unit = {},
+    onInteraction: () -> Unit = {},
 ) {
     val activePos = seekPreviewTargetMs ?: positionMs
-    val progressFraction = if (durationMs > 0L) (activePos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 
     AnimatedVisibility(
         visible = visible,
@@ -115,15 +530,31 @@ fun TvPlayerOsdBar(
         modifier = modifier.fillMaxSize(),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 顶部标题与实时时钟
+            // 顶部标题与实时时钟 + 返回按钮
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color(0xE0000000), Color.Transparent)))
-                    .padding(horizontal = 36.dp, vertical = 22.dp),
+                    .background(Brush.verticalGradient(listOf(Color(0xE6000000), Color.Transparent)))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onInteraction,
+                    )
+                    .padding(start = 18.dp, end = 32.dp, top = 16.dp, bottom = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("player_back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "返回",
+                        tint = Color.White,
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
@@ -140,16 +571,29 @@ fun TvPlayerOsdBar(
                         )
                     }
                 }
+                if (!streamLabel.isNullOrBlank() || !speedText.isNullOrBlank()) {
+                    ThumbBadge(
+                        text = listOfNotNull(streamLabel, speedText).joinToString(" · "),
+                        backgroundColor = Color(0x88202836),
+                        contentColor = Color.White,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
                 LiveClockText()
             }
 
-            // 底部渐变信息条 + 悬浮预览缩略图
+            // 底部渐变控制栏 + 悬浮预览缩略图
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF2000000))))
-                    .padding(horizontal = 40.dp, vertical = 24.dp),
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onInteraction,
+                    )
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
             ) {
                 AnimatedVisibility(
                     visible = seekPreviewTargetMs != null,
@@ -159,7 +603,7 @@ fun TvPlayerOsdBar(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 14.dp),
+                            .padding(bottom = 8.dp),
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         Surface(
@@ -208,7 +652,7 @@ fun TvPlayerOsdBar(
                                 }
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    text = "${formatTime(activePos)} / ${formatTime(durationMs)}   ·   确认立即跳转 / 返回取消",
+                                    text = "${formatTime(activePos)} / ${formatTime(durationMs)}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
                                 )
@@ -217,60 +661,116 @@ fun TvPlayerOsdBar(
                     }
                 }
 
-                // 高对比 TV 进度条
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color.White.copy(alpha = 0.25f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progressFraction)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                }
+                // 可点击/拖拽进度条（48.dp 触控热区）
+                TouchSeekBar(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    seekPreviewTargetMs = seekPreviewTargetMs,
+                    onSeekScrub = onSeekScrub,
+                    onSeekCommit = onSeekCommit,
+                    onSeekCancel = onSeekCancel,
+                )
 
-                Spacer(Modifier.height(10.dp))
-
+                // 控制按钮行
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    val stateLabel = when {
-                        seekPreviewTargetMs != null -> "⏩ 快进/快退预览 ${formatSeekDelta(seekPreviewTargetMs, positionMs)}"
-                        isPlaying -> "▶ 播放中"
-                        else -> "⏸ 已暂停"
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.testTag("player_play_pause_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) LocalIcons.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "暂停" else "播放",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp),
+                        )
                     }
+                    if (episodeIndex > 0) {
+                        IconButton(
+                            onClick = onPrevEpisode,
+                            modifier = Modifier.testTag("player_prev_button"),
+                        ) {
+                            Icon(
+                                imageVector = LocalIcons.SkipPrevious,
+                                contentDescription = "上一集",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                    if (episodeIndex < episodeCount - 1) {
+                        IconButton(
+                            onClick = onNextEpisode,
+                            modifier = Modifier.testTag("player_next_button"),
+                        ) {
+                            Icon(
+                                imageVector = LocalIcons.SkipNext,
+                                contentDescription = "下一集",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = "${formatTime(activePos)} / ${formatTime(durationMs)}",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = Color.White,
+                        maxLines = 1,
                     )
-                    Spacer(Modifier.width(16.dp))
-                    Text(
-                        text = stateLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (!isPlaying || seekPreviewTargetMs != null) MaterialTheme.colorScheme.primary
-                        else Color.White.copy(alpha = 0.85f),
-                    )
-                    Spacer(Modifier.width(14.dp))
                     if (speed != 1f) {
+                        Spacer(Modifier.width(8.dp))
                         ThumbBadge(
                             text = "${speed}x",
                             backgroundColor = MaterialTheme.colorScheme.primaryContainer,
                             contentColor = MaterialTheme.colorScheme.primary,
                         )
                     }
+
                     Spacer(Modifier.weight(1f))
-                    Text(
-                        text = "下/菜单：选集与设置   左/右：快退/快进   确认：暂停",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.65f),
-                    )
+
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (isQuarkStream && onToggleQuarkMode != null) {
+                            OsdPillButton(
+                                label = if (isQuarkStreaming) "切原画" else "切流畅",
+                                icon = LocalIcons.Cloud,
+                                onClick = onToggleQuarkMode,
+                                modifier = Modifier.testTag("player_quark_mode_button"),
+                            )
+                        }
+                        OsdPillButton(
+                            label = "锁屏",
+                            icon = LocalIcons.LockOpen,
+                            onClick = onToggleLock,
+                            modifier = Modifier.testTag("player_lock_button"),
+                        )
+                        OsdPillButton(
+                            label = if (episodeCount > 1) "选集" else "功能",
+                            icon = LocalIcons.GridView,
+                            onClick = onOpenDrawer,
+                            modifier = Modifier.testTag("player_drawer_button"),
+                        )
+                        OsdPillButton(
+                            label = if (speed == 1f) "倍速" else "${speed}x",
+                            icon = LocalIcons.Speed,
+                            onClick = { onOpenPanel(PlayerPanelType.SPEED) },
+                            modifier = Modifier.testTag("player_speed_button"),
+                        )
+                        OsdPillButton(
+                            label = "字幕",
+                            icon = LocalIcons.Subtitles,
+                            onClick = { onOpenPanel(PlayerPanelType.SUBTITLE) },
+                            modifier = Modifier.testTag("player_subtitle_button"),
+                        )
+                    }
                 }
             }
         }
@@ -298,6 +798,7 @@ fun QuarkEpisodeDrawer(
     onOpenPanel: (PlayerPanelType) -> Unit,
     onOpenKeyframePreview: () -> Unit,
     onRestart: () -> Unit,
+    onDismiss: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val currentCardFocus = remember { FocusRequester() }
@@ -325,6 +826,11 @@ fun QuarkEpisodeDrawer(
                         0.38f to Color(0xCC0B0E14),
                         1.0f to Color(0xF7090C11),
                     )
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
                 ),
         ) {
             // 顶部标题与时钟
@@ -332,9 +838,20 @@ fun QuarkEpisodeDrawer(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 36.dp, vertical = 22.dp),
+                    .padding(start = 18.dp, end = 36.dp, top = 16.dp, bottom = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("drawer_close_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "关闭选集",
+                        tint = Color.White,
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = episodes.getOrNull(currentIndex)?.name ?: "",
@@ -358,6 +875,11 @@ fun QuarkEpisodeDrawer(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
                     .padding(bottom = 26.dp),
             ) {
                 Text(
@@ -673,6 +1195,7 @@ fun PanelToggleRow(
 @Composable
 fun SidePanelOverlay(
     panelType: PlayerPanelType?,
+    onDismiss: () -> Unit = {},
     content: @Composable (PlayerPanelType, FocusRequester) -> Unit,
 ) {
     val firstFocus = remember { FocusRequester() }
@@ -689,30 +1212,59 @@ fun SidePanelOverlay(
         exit = fadeOut() + slideOutHorizontally { it },
         modifier = Modifier.fillMaxSize(),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x55000000))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        ) {
             Surface(
                 color = Color(0xF2121720),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .widthIn(min = 320.dp, max = 380.dp)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
             ) {
                 panelType?.let { type ->
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 22.dp, vertical = 26.dp),
+                            .padding(horizontal = 22.dp, vertical = 22.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.testTag("panel_close_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = "关闭面板",
+                                    tint = Color.White,
+                                )
+                            }
+                            Text(
+                                text = type.title,
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         Text(
-                            text = type.title,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = if (type == PlayerPanelType.SUBTITLE) "上/下选项目 · 左/右直接调节 · 返回回抽屉"
-                            else "上/下选择 · 确认生效 · 返回回抽屉",
+                            text = if (type == PlayerPanelType.SUBTITLE) "点击或左右键直接调节 · 点击空白处关闭"
+                            else "点击选择生效 · 点击空白处关闭",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -728,6 +1280,8 @@ fun SidePanelOverlay(
 @Composable
 fun AutoNextCountdownBanner(
     countdown: Int,
+    onPlayNextNow: () -> Unit = {},
+    onCancel: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
@@ -740,11 +1294,14 @@ fun AutoNextCountdownBanner(
             shape = RoundedCornerShape(14.dp),
             color = Color(0xEB141A24),
             tonalElevation = 8.dp,
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onPlayNextNow),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                modifier = Modifier.padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
                     imageVector = LocalIcons.FastForward,
@@ -752,10 +1309,25 @@ fun AutoNextCountdownBanner(
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "$countdown 秒后播放下一集 · 按确认键立即播放 · 返回键取消",
+                    text = "$countdown 秒后播放下一集 · 点击立即播放",
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
                 )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0x44FFFFFF),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onCancel),
+                ) {
+                    Text(
+                        text = "取消",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }

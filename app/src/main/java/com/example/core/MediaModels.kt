@@ -20,6 +20,12 @@ enum class ThumbMode(val label: String, val description: String) {
     FAST("快速单帧", "仅采样 25% 位置帧，老旧电视盒子解码更快"),
 }
 
+enum class RemoteThumbPolicy(val label: String) {
+    OFF("关闭（推荐）"),
+    LAN_ONLY("仅局域网"),
+    ALL("全部开启"),
+}
+
 enum class AspectMode(val label: String) {
     FIT("适应屏幕"),
     ZOOM("裁切铺满"),
@@ -120,6 +126,7 @@ data class MediaEntry(
     val isSafRoot: Boolean = false,
     val subtitleUris: List<SubtitleEntry> = emptyList(),
     val matchedSubtitleKey: String? = null,
+    val remoteThumbUrl: String? = null,
 ) {
     val uri: Uri get() = Uri.parse(uriString)
 }
@@ -146,6 +153,7 @@ data class PlaybackProgress(
     val parentUriString: String? = null,
     val sizeBytes: Long = 0L,
     val lastModified: Long = 0L,
+    val remoteThumbUrl: String? = null,
 )
 
 @Immutable
@@ -164,6 +172,7 @@ data class PlayerSettings(
     val subBottomPercent: Int = 8,
     val subBackdrop: Boolean = true,
     val thumbMode: ThumbMode = ThumbMode.SMART,
+    val remoteThumbPolicy: RemoteThumbPolicy = RemoteThumbPolicy.OFF,
     val viewMode: ViewMode = ViewMode.GRID,
     val sortMode: SortMode = SortMode.NATURAL,
     val continueWatchingPerFolderOnly: Boolean = true,

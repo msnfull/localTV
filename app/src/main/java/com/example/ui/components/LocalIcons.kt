@@ -279,6 +279,82 @@ object LocalIcons {
         }
     }
 
+    val Pause: ImageVector by lazy {
+        simpleVector("Pause") {
+            moveTo(6f, 5f); horizontalLineTo(10f); verticalLineTo(19f); horizontalLineTo(6f); close()
+            moveTo(14f, 5f); horizontalLineTo(18f); verticalLineTo(19f); horizontalLineTo(14f); close()
+        }
+    }
+
+    val VolumeUp: ImageVector by lazy {
+        simpleVector("VolumeUp") {
+            moveTo(3f, 9f); verticalLineTo(15f); horizontalLineTo(7f); lineTo(12f, 20f); verticalLineTo(4f); lineTo(7f, 9f); close()
+            moveTo(16.5f, 12f); curveTo(16.5f, 10.23f, 15.48f, 8.71f, 14f, 7.97f); verticalLineTo(16.02f)
+            curveTo(15.48f, 15.29f, 16.5f, 13.77f, 16.5f, 12f); close()
+            moveTo(14f, 3.23f); verticalLineTo(5.29f); curveTo(16.89f, 6.15f, 19f, 8.83f, 19f, 12f)
+            curveTo(19f, 15.17f, 16.89f, 17.85f, 14f, 18.71f); verticalLineTo(20.77f)
+            curveTo(18.01f, 19.86f, 21f, 16.28f, 21f, 12f)
+            curveTo(21f, 7.72f, 18.01f, 4.14f, 14f, 3.23f); close()
+        }
+    }
+
+    val VolumeOff: ImageVector by lazy {
+        simpleVector("VolumeOff") {
+            moveTo(3f, 9f); verticalLineTo(15f); horizontalLineTo(7f); lineTo(12f, 20f); verticalLineTo(4f); lineTo(7f, 9f); close()
+            moveTo(16.5f, 12f); lineTo(19.5f, 9f); lineTo(20.9f, 10.4f); lineTo(17.9f, 13.4f)
+            lineTo(20.9f, 16.4f); lineTo(19.5f, 17.8f); lineTo(16.5f, 14.8f); lineTo(13.5f, 17.8f)
+            lineTo(12.1f, 16.4f); lineTo(15.1f, 13.4f); lineTo(12.1f, 10.4f); lineTo(13.5f, 9f); close()
+        }
+    }
+
+    val Brightness: ImageVector by lazy {
+        simpleVector("Brightness") {
+            moveTo(12f, 7f)
+            curveTo(9.24f, 7f, 7f, 9.24f, 7f, 12f)
+            curveTo(7f, 14.76f, 9.24f, 17f, 12f, 17f)
+            curveTo(14.76f, 17f, 17f, 14.76f, 17f, 12f)
+            curveTo(17f, 9.24f, 14.76f, 7f, 12f, 7f); close()
+            moveTo(11f, 1f); horizontalLineTo(13f); verticalLineTo(4f); horizontalLineTo(11f); close()
+            moveTo(11f, 20f); horizontalLineTo(13f); verticalLineTo(23f); horizontalLineTo(11f); close()
+            moveTo(1f, 11f); horizontalLineTo(4f); verticalLineTo(13f); horizontalLineTo(1f); close()
+            moveTo(20f, 11f); horizontalLineTo(23f); verticalLineTo(13f); horizontalLineTo(20f); close()
+            moveTo(4.22f, 5.64f); lineTo(5.64f, 4.22f); lineTo(7.76f, 6.34f); lineTo(6.34f, 7.76f); close()
+            moveTo(16.24f, 17.66f); lineTo(17.66f, 16.24f); lineTo(19.78f, 18.36f); lineTo(18.36f, 19.78f); close()
+            moveTo(16.24f, 6.34f); lineTo(18.36f, 4.22f); lineTo(19.78f, 5.64f); lineTo(17.66f, 7.76f); close()
+            moveTo(4.22f, 18.36f); lineTo(6.34f, 16.24f); lineTo(7.76f, 17.66f); lineTo(5.64f, 19.78f); close()
+        }
+    }
+
+    val Lock: ImageVector by lazy {
+        simpleVector("Lock") {
+            moveTo(18f, 8f); horizontalLineTo(17f); verticalLineTo(6f)
+            curveTo(17f, 3.24f, 14.76f, 1f, 12f, 1f)
+            curveTo(9.24f, 1f, 7f, 3.24f, 7f, 6f); verticalLineTo(8f); horizontalLineTo(6f)
+            curveTo(4.9f, 8f, 4f, 8.9f, 4f, 10f); verticalLineTo(20f)
+            curveTo(4f, 21.1f, 4.9f, 22f, 6f, 22f); horizontalLineTo(18f)
+            curveTo(19.1f, 22f, 20f, 21.1f, 20f, 20f); verticalLineTo(10f)
+            curveTo(20f, 8.9f, 19.1f, 8f, 18f, 8f); close()
+            moveTo(9f, 6f); curveTo(9f, 4.34f, 10.34f, 3f, 12f, 3f)
+            curveTo(13.66f, 3f, 15f, 4.34f, 15f, 6f); verticalLineTo(8f); horizontalLineTo(9f); close()
+            moveTo(18f, 20f); horizontalLineTo(6f); verticalLineTo(10f); horizontalLineTo(18f); close()
+        }
+    }
+
+    val LockOpen: ImageVector by lazy {
+        simpleVector("LockOpen") {
+            moveTo(18f, 8f); horizontalLineTo(17f); verticalLineTo(6f)
+            curveTo(17f, 3.24f, 14.76f, 1f, 12f, 1f)
+            curveTo(9.24f, 1f, 7f, 3.24f, 7f, 6f); horizontalLineTo(9f)
+            curveTo(9f, 4.34f, 10.34f, 3f, 12f, 3f)
+            curveTo(13.66f, 3f, 15f, 4.34f, 15f, 6f); verticalLineTo(8f); horizontalLineTo(6f)
+            curveTo(4.9f, 8f, 4f, 8.9f, 4f, 10f); verticalLineTo(20f)
+            curveTo(4f, 21.1f, 4.9f, 22f, 6f, 22f); horizontalLineTo(18f)
+            curveTo(19.1f, 22f, 20f, 21.1f, 20f, 20f); verticalLineTo(10f)
+            curveTo(20f, 8.9f, 19.1f, 8f, 18f, 8f); close()
+            moveTo(18f, 20f); horizontalLineTo(6f); verticalLineTo(10f); horizontalLineTo(18f); close()
+        }
+    }
+
     private fun simpleVector(
         name: String,
         builder: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit,

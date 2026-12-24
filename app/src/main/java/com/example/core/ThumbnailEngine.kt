@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.util.LruCache
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -26,13 +28,13 @@ data class LoadedThumb(
 )
 
 /**
- * 优化版高帧率缩略图引擎（应用核心亮点）：
- * 1. 并发解码线程池（按 CPU 核心自适应 2~3 线程），解决原版单线程排队慢的问题
+ * 优化版高帧率缩略图引擎：
+ * 1. 并发解码线程池（按 CPU 核心自适应 2~3 线程）
  * 2. 内存（32MB 卡片 + 16MB 进度预览）+ 磁盘（150MB LRU 自动淘汰）两级缓存
- * 3. 抗碰撞 SHA-256 缓存键，兼容本地 File 与 SAF content:// URI
- * 4. 升级 480x270 高清缩略图 + 亮度与曝光加权避黑帧评分 + 分辨率/时长元信息缓存
- * 5. 支持进度条 5 秒桶预览缓存与 4 帧关键画面条提取（Keyframe Strip）
- * 6. 严格回收临时 Bitmap 与安全释放 MediaMetadataRetriever，杜绝 OOM 与 TV 盒子崩溃
+ * 3. 远程策略保护：夸克网盘优先直接下载列表接口返回的 thumbnail_url 轻量图片，严禁自动抽视频帧；
+ *    WebDAV/Alist 默认关闭自动远程抽帧（可在设置切为仅局域网/全部开启）
+ * 4. 最近观看/手动刷新的缩略图始终直接从内存/磁盘显示，支持播放画面实时截图持久化
+ * 5. CompletableDeferred 合并并发请求 + 5 分钟失败冷却，杜绝前台加载与后台预抓重复请求
  */
 class ThumbnailEngine(private val context: Context) {
 
@@ -41,6 +43,11 @@ class ThumbnailEngine(private val context: Context) {
     var authHeaderProvider: ((String) -> String?)? = null
     @Volatile
     var streamResolver: ((String) -> ResolvedStream?)? = null
+    @Volatile
+    var alistServerUrlProvider: ((String) -> String?)? = null
+    @Volatile
+    var remoteThumbPolicy: RemoteThumbPolicy = RemoteThumbPolicy.OFF
+
     private val cacheDir = File(appContext.cacheDir, "thumbs_v2").apply { mkdirs() }
     private val metaPrefs = appContext.getSharedPreferences("localtv_thumb_meta", Context.MODE_PRIVATE)
 
@@ -64,17 +71,42 @@ class ThumbnailEngine(private val context: Context) {
     }.asCoroutineDispatcher()
     private val prefetchScope = CoroutineScope(SupervisorJob() + decodeDispatcher)
 
-    private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
+    private val inFlightDeferreds = ConcurrentHashMap<String, CompletableDeferred<LoadedThumb>>()
+    private val failedUntilMs = ConcurrentHashMap<String, Long>()
+
+    fun canAutoExtract(uriString: String): Boolean {
+        val alistUrl = if (uriString.startsWith("alist://", ignoreCase = true)) {
+            alistServerUrlProvider?.invoke(uriString)
+        } else null
+        return shouldAutoExtractVideoFrame(uriString, remoteThumbPolicy, alistUrl)
+    }
 
     fun peekMemory(entry: MediaEntry): LoadedThumb? {
         val key = stableThumbKey(entry.uriString, entry.sizeBytes, entry.lastModified)
         return memoryCache.get(key)
     }
 
+    fun hasCachedThumb(entry: MediaEntry): Boolean {
+        val key = stableThumbKey(entry.uriString, entry.sizeBytes, entry.lastModified)
+        if (memoryCache.get(key)?.bitmap != null) return true
+        return thumbFile(key).exists()
+    }
+
+    fun clearFailureCache() {
+        failedUntilMs.clear()
+    }
+
+    /**
+     * 加载缩略图：
+     * 1) 始终优先读取内存 / 磁盘缓存（确保最近观看的播放器截图或历史封面永远立即可见）
+     * 2) 若存在 remoteThumbUrl（如夸克官方 thumbnail_url），直接下载轻量图片
+     * 3) 仅在 allowExtract（本地文件 / 设置开启的远程源 / 用户手动强制刷新）时才调用 MediaMetadataRetriever
+     */
     suspend fun loadThumb(
         entry: MediaEntry,
         thumbMode: ThumbMode,
         forceRefresh: Boolean = false,
+        allowNetworkIfCachedMissing: Boolean = true,
     ): LoadedThumb {
         val key = stableThumbKey(entry.uriString, entry.sizeBytes, entry.lastModified)
         if (!forceRefresh) {
@@ -89,20 +121,83 @@ class ThumbnailEngine(private val context: Context) {
                         return@withContext loaded
                     }
                 }
+                val failUntil = failedUntilMs[key]
+                if (failUntil != null && System.currentTimeMillis() < failUntil) {
+                    return@withContext LoadedThumb(null, readMeta(key))
+                }
             }
-            val decoded = decodeBestThumb(entry.uri, thumbMode)
-            if (decoded.bitmap != null) {
-                memoryCache.put(key, decoded)
-                saveToDisk(key, decoded)
-                if (Math.random() < 0.05) pruneDiskCacheIfNeeded()
-            } else if (decoded.meta.durationMs > 0L) {
-                saveToDisk(key, decoded)
+
+            if (!allowNetworkIfCachedMissing) {
+                return@withContext LoadedThumb(null, readMeta(key))
             }
-            decoded
+
+            val allowExtract = forceRefresh || canAutoExtract(entry.uriString)
+            val hasRemoteCover = !entry.remoteThumbUrl.isNullOrBlank()
+            if (!hasRemoteCover && !allowExtract) {
+                return@withContext LoadedThumb(null, readMeta(key))
+            }
+
+            // 合并并发请求：同一张缩略图同一时刻只发起一次下载/解码
+            if (!forceRefresh) {
+                inFlightDeferreds[key]?.let { existing ->
+                    return@withContext existing.await()
+                }
+            }
+            val mine = CompletableDeferred<LoadedThumb>()
+            val racer = if (!forceRefresh) inFlightDeferreds.putIfAbsent(key, mine) else null
+            if (racer != null) {
+                return@withContext racer.await()
+            }
+            if (forceRefresh) {
+                inFlightDeferreds[key] = mine
+                failedUntilMs.remove(key)
+            }
+
+            val result = try {
+                val existingMeta = readMeta(key)
+                var loaded: LoadedThumb? = null
+
+                // 优先级 1：轻量封面图片（夸克官方 thumbnail_url / Alist thumb）
+                if (hasRemoteCover) {
+                    val bmp = fetchRemoteImageBitmap(entry.remoteThumbUrl!!, entry.uriString)
+                    if (bmp != null) {
+                        loaded = LoadedThumb(bmp, existingMeta)
+                    }
+                }
+
+                // 优先级 2：视频帧抽取（仅本地 / 设置允许的远程源 / 用户手动刷新单条）
+                if (loaded == null && allowExtract) {
+                    val decoded = decodeBestThumb(entry.uri, thumbMode)
+                    loaded = if (decoded.bitmap != null || decoded.meta.durationMs > 0L) {
+                        decoded
+                    } else {
+                        LoadedThumb(null, existingMeta)
+                    }
+                }
+
+                val finalLoaded = loaded ?: LoadedThumb(null, existingMeta)
+                if (finalLoaded.bitmap != null) {
+                    failedUntilMs.remove(key)
+                    memoryCache.put(key, finalLoaded)
+                    saveToDisk(key, finalLoaded)
+                    if (Math.random() < 0.05) pruneDiskCacheIfNeeded()
+                } else {
+                    if (finalLoaded.meta.durationMs > 0L) {
+                        saveToDisk(key, finalLoaded)
+                    }
+                    // 仅记录真实发起过的失败请求，避免滚动/重组反复重试拖垮网络
+                    failedUntilMs[key] = System.currentTimeMillis() + FAILURE_COOLDOWN_MS
+                }
+                finalLoaded
+            } finally {
+                inFlightDeferreds.remove(key, mine)
+            }
+            mine.complete(result)
+            result
         }
     }
 
-    /** 后台预热邻近剧集缩略图，按下键弹出选集抽屉瞬间显示 */
+    /** 后台预热邻近剧集缩略图；跳过禁用自动抽帧且无官方封面的远程视频 */
     fun prefetchEpisodes(entries: List<MediaEntry>, centerIndex: Int, thumbMode: ThumbMode) {
         if (entries.isEmpty()) return
         val from = (centerIndex - 3).coerceAtLeast(0)
@@ -110,22 +205,78 @@ class ThumbnailEngine(private val context: Context) {
         for (i in from..to) {
             val item = entries[i]
             val key = stableThumbKey(item.uriString, item.sizeBytes, item.lastModified)
-            if (memoryCache.get(key) != null || !inFlightKeys.add(key)) continue
+            if (memoryCache.get(key)?.bitmap != null) continue
+            if (inFlightDeferreds.containsKey(key)) continue
+            val failUntil = failedUntilMs[key]
+            if (failUntil != null && System.currentTimeMillis() < failUntil) continue
+            val hasDisk = thumbFile(key).exists()
+            val canFetch = !item.remoteThumbUrl.isNullOrBlank() || canAutoExtract(item.uriString)
+            if (!hasDisk && !canFetch) continue
+
             prefetchScope.launch {
-                try {
-                    val loaded = fromDisk(key) ?: decodeBestThumb(item.uri, thumbMode).also {
-                        if (it.bitmap != null) saveToDisk(key, it)
-                    }
-                    memoryCache.put(key, loaded)
-                } finally {
-                    inFlightKeys.remove(key)
-                }
+                loadThumb(
+                    entry = item,
+                    thumbMode = thumbMode,
+                    forceRefresh = false,
+                    allowNetworkIfCachedMissing = canFetch,
+                )
             }
         }
     }
 
-    /** 进度条拖拽/快进实时预览帧（5秒分桶缓存，往返拖动零延迟） */
+    /**
+     * 持久化播放器当前画面作为缩略图：
+     * - 即使远程自动抽帧已关闭，用户看过的视频也能在「继续观看」和目录列表中显示真实画面
+     * - 自动过滤纯黑帧，避免覆盖已有清晰封面
+     */
+    fun savePlayerSnapshotAsync(
+        entry: MediaEntry,
+        rawBitmap: Bitmap,
+        durationMs: Long,
+        width: Int,
+        height: Int,
+        onSaved: (() -> Unit)? = null,
+    ) {
+        val key = stableThumbKey(entry.uriString, entry.sizeBytes, entry.lastModified)
+        prefetchScope.launch {
+            var saved = false
+            var scaled: Bitmap? = null
+            try {
+                scaled = scaleBitmapMax(rawBitmap, TARGET_THUMB_W, TARGET_THUMB_H)
+                if (scaled !== rawBitmap) rawBitmap.recycle()
+                val score = scoreBitmap(scaled)
+                val alreadyHasThumb = memoryCache.get(key)?.bitmap != null || thumbFile(key).exists()
+                val acceptable = if (alreadyHasThumb) score >= 4.0 else score >= 2.0
+                if (!acceptable) {
+                    scaled.recycle()
+                    return@launch
+                }
+                val prevMeta = readMeta(key)
+                val mergedMeta = ThumbMeta(
+                    durationMs = if (durationMs > 0L) durationMs else prevMeta.durationMs,
+                    width = if (width > 0) width else prevMeta.width,
+                    height = if (height > 0) height else prevMeta.height,
+                )
+                val loaded = LoadedThumb(scaled, mergedMeta)
+                failedUntilMs.remove(key)
+                memoryCache.put(key, loaded)
+                saveToDisk(key, loaded)
+                scaled = null // 已交给缓存管理，勿在此 recycle
+                saved = true
+                if (Math.random() < 0.05) pruneDiskCacheIfNeeded()
+            } catch (_: Throwable) {
+                scaled?.let { if (!it.isRecycled) it.recycle() }
+                if (!rawBitmap.isRecycled) rawBitmap.recycle()
+            }
+            if (saved && onSaved != null) {
+                withContext(Dispatchers.Main) { onSaved() }
+            }
+        }
+    }
+
+    /** 进度条拖拽/快进实时预览帧（5秒分桶缓存；禁用自动抽帧的远程源直接跳过避免限流） */
     suspend fun loadScrubFrame(uriString: String, posMs: Long): Bitmap? {
+        if (!canAutoExtract(uriString)) return null
         val bucket = scrubBucketMs(posMs, 5_000L)
         val cacheKey = "${stableThumbKey(uriString, 0L, 0L)}_$bucket"
         scrubCache.get(cacheKey)?.let { return it }
@@ -148,7 +299,7 @@ class ThumbnailEngine(private val context: Context) {
         }
     }
 
-    /** 提取 4 帧关键画面条（用于影片帧预览弹窗与一键跳转指定场景） */
+    /** 提取 4 帧关键画面条（用户手动打开预览弹窗时执行） */
     suspend fun loadKeyframeStrip(uriString: String, durationMsHint: Long): List<Pair<Long, Bitmap>> =
         withContext(decodeDispatcher) {
             val results = mutableListOf<Pair<Long, Bitmap>>()
@@ -179,8 +330,61 @@ class ThumbnailEngine(private val context: Context) {
     fun clearAllCache() {
         memoryCache.evictAll()
         scrubCache.evictAll()
+        failedUntilMs.clear()
         cacheDir.listFiles()?.forEach { runCatching { it.delete() } }
         metaPrefs.edit().clear().apply()
+    }
+
+    private fun fetchRemoteImageBitmap(imageUrl: String, sourceUriString: String): Bitmap? {
+        return try {
+            val isQuark = sourceUriString.startsWith("quark://", ignoreCase = true)
+            val reqBuilder = Request.Builder()
+                .url(imageUrl)
+                .get()
+                .header(
+                    "User-Agent",
+                    if (isQuark) QuarkTvClient.USER_AGENT else "LocalTV-Android/4.0",
+                )
+            if (isQuark) {
+                reqBuilder.header("Referer", "https://pan.quark.cn/")
+            } else if (WebDavClient.isSameOrigin(imageUrl, sourceUriString)) {
+                authHeaderProvider?.invoke(sourceUriString)?.let { reqBuilder.header("Authorization", it) }
+            }
+            WebDavClient.httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val bodyBytes = resp.body?.bytes() ?: return null
+                if (bodyBytes.isEmpty() || bodyBytes.size > 4 * 1024 * 1024) return null
+                decodeSampledBitmap(bodyBytes, TARGET_THUMB_W, TARGET_THUMB_H)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun decodeSampledBitmap(bytes: ByteArray, reqW: Int, reqH: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= reqW && bounds.outHeight / (sample * 2) >= reqH) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        val scaled = scaleBitmapMax(decoded, reqW, reqH)
+        if (scaled !== decoded) decoded.recycle()
+        return scaled
+    }
+
+    private fun scaleBitmapMax(src: Bitmap, maxW: Int, maxH: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return src
+        if (w <= maxW && h <= maxH) return src
+        val ratio = minOf(maxW.toFloat() / w.toFloat(), maxH.toFloat() / h.toFloat())
+        val outW = (w * ratio).roundToInt().coerceAtLeast(1)
+        val outH = (h * ratio).roundToInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(src, outW, outH, true)
     }
 
     private fun decodeBestThumb(uri: Uri, mode: ThumbMode): LoadedThumb {
@@ -199,8 +403,12 @@ class ThumbnailEngine(private val context: Context) {
             if (duration > 0L) {
                 var bestScore = -1.0
                 for (point in points) {
-                    val candidate = extractScaledFrame(retriever, (duration * point * 1000.0).toLong(), 480, 270)
-                        ?: continue
+                    val candidate = extractScaledFrame(
+                        retriever,
+                        (duration * point * 1000.0).toLong(),
+                        TARGET_THUMB_W,
+                        TARGET_THUMB_H,
+                    ) ?: continue
                     if (points.size == 1) {
                         best = candidate
                         break
@@ -216,9 +424,8 @@ class ThumbnailEngine(private val context: Context) {
                     if (score >= GOOD_FRAME_SCORE) break
                 }
             }
-            // 兜底：若按时长取帧失败，尝试提取首个关键帧
             if (best == null) {
-                best = extractScaledFrame(retriever, 0L, 480, 270)
+                best = extractScaledFrame(retriever, 0L, TARGET_THUMB_W, TARGET_THUMB_H)
             }
         } catch (_: Throwable) {
             // 损坏或不支持解码的容器保留占位图
@@ -289,9 +496,7 @@ class ThumbnailEngine(private val context: Context) {
                 raw.recycle()
                 return null
             }
-            val ratio = raw.height.toFloat() / raw.width.toFloat()
-            val outH = (targetW * ratio).roundToInt().coerceAtLeast(1)
-            val scaled = Bitmap.createScaledBitmap(raw, targetW, outH, true)
+            val scaled = scaleBitmapMax(raw, targetW, targetH)
             if (scaled !== raw) raw.recycle()
             scaled
         }
@@ -299,21 +504,22 @@ class ThumbnailEngine(private val context: Context) {
 
     private fun thumbFile(key: String): File = File(cacheDir, "$key.jpg")
 
+    private fun readMeta(key: String): ThumbMeta {
+        val metaRaw = metaPrefs.getString(key, null) ?: return ThumbMeta()
+        val parts = metaRaw.split("|")
+        return ThumbMeta(
+            durationMs = parts.getOrNull(0)?.toLongOrNull() ?: 0L,
+            width = parts.getOrNull(1)?.toIntOrNull() ?: 0,
+            height = parts.getOrNull(2)?.toIntOrNull() ?: 0,
+        )
+    }
+
     private fun fromDisk(key: String): LoadedThumb? {
         val f = thumbFile(key)
         if (!f.exists()) return null
         val bitmap = BitmapFactory.decodeFile(f.path) ?: return null
         runCatching { f.setLastModified(System.currentTimeMillis()) }
-        val metaRaw = metaPrefs.getString(key, null)
-        val meta = if (metaRaw != null) {
-            val parts = metaRaw.split("|")
-            ThumbMeta(
-                durationMs = parts.getOrNull(0)?.toLongOrNull() ?: 0L,
-                width = parts.getOrNull(1)?.toIntOrNull() ?: 0,
-                height = parts.getOrNull(2)?.toIntOrNull() ?: 0,
-            )
-        } else ThumbMeta()
-        return LoadedThumb(bitmap, meta)
+        return LoadedThumb(bitmap, readMeta(key))
     }
 
     private fun saveToDisk(key: String, loaded: LoadedThumb) {
@@ -352,5 +558,11 @@ class ThumbnailEngine(private val context: Context) {
 
     private fun safeRelease(retriever: MediaMetadataRetriever) {
         runCatching { retriever.release() }
+    }
+
+    companion object {
+        private const val TARGET_THUMB_W = 480
+        private const val TARGET_THUMB_H = 270
+        private const val FAILURE_COOLDOWN_MS = 5 * 60_000L
     }
 }

@@ -468,3 +468,63 @@ fun resolveFolderDisplayPath(
     val cleaned = decoded.substringAfterLast(':').trimEnd('/').substringAfterLast('/')
     return cleaned.takeIf { it.isNotBlank() }
 }
+
+/** 判断是否为需要走网络拉取的远程媒体 URI */
+fun isRemoteMediaUri(uriString: String): Boolean =
+    uriString.startsWith("http://", ignoreCase = true) ||
+        uriString.startsWith("https://", ignoreCase = true) ||
+        uriString.startsWith("alist://", ignoreCase = true) ||
+        uriString.startsWith("quark://", ignoreCase = true)
+
+/** 判断 HTTP/HTTPS 地址是否指向局域网 / 本机（用于「仅局域网」自动抽帧策略） */
+fun isLanHttpUrl(url: String): Boolean {
+    if (!url.startsWith("http://", ignoreCase = true) &&
+        !url.startsWith("https://", ignoreCase = true)
+    ) {
+        return false
+    }
+    val host = runCatching {
+        java.net.URI(url.trim()).host?.lowercase()?.trim('[', ']')
+    }.getOrNull() ?: return false
+    if (host.isEmpty()) return false
+    if (host == "localhost" || host == "::1" || host.endsWith(".local") || host.endsWith(".lan")) {
+        return true
+    }
+    if (host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")) {
+        return true
+    }
+    val parts = host.split('.')
+    if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
+        val a = parts[0].toInt()
+        val b = parts[1].toInt()
+        return a == 10 ||
+            a == 127 ||
+            (a == 192 && b == 168) ||
+            (a == 172 && b in 16..31) ||
+            (a == 169 && b == 254)
+    }
+    return false
+}
+
+/** 判断给定视频是否允许自动调用 MediaMetadataRetriever 抽取视频帧 */
+fun shouldAutoExtractVideoFrame(
+    uriString: String,
+    policy: RemoteThumbPolicy,
+    alistServerUrl: String? = null,
+): Boolean {
+    if (!isRemoteMediaUri(uriString)) return true
+    // 夸克网盘禁止自动抽视频帧（容易触发限流/403），改为优先使用 thumbnail_url 与最近观看截图
+    if (uriString.startsWith("quark://", ignoreCase = true)) return false
+    return when (policy) {
+        RemoteThumbPolicy.OFF -> false
+        RemoteThumbPolicy.ALL -> true
+        RemoteThumbPolicy.LAN_ONLY -> {
+            if (uriString.startsWith("alist://", ignoreCase = true)) {
+                isLanHttpUrl(alistServerUrl.orEmpty())
+            } else {
+                isLanHttpUrl(uriString)
+            }
+        }
+    }
+}
+

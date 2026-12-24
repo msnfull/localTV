@@ -20,6 +20,7 @@ data class AlistEntry(
     val isDirectory: Boolean,
     val sizeBytes: Long,
     val lastModified: Long,
+    val thumbUrl: String? = null,
 )
 
 /**
@@ -119,6 +120,12 @@ object AlistClient {
                         val isDir = item.optBoolean("is_dir", false)
                         val size = item.optLong("size", 0L)
                         val mod = parseIsoDate(item.optString("modified"))
+                        val rawThumb = item.optString("thumb").trim()
+                        val thumbUrl = when {
+                            rawThumb.startsWith("http://", true) || rawThumb.startsWith("https://", true) -> rawThumb
+                            rawThumb.startsWith("/") -> "$base$rawThumb"
+                            else -> null
+                        }
                         val childPath = if (prefix.isEmpty() || prefix == "/") "/$name" else "$prefix/$name"
                         add(
                             AlistEntry(
@@ -128,6 +135,7 @@ object AlistClient {
                                 isDirectory = isDir,
                                 sizeBytes = size,
                                 lastModified = mod,
+                                thumbUrl = thumbUrl,
                             )
                         )
                     }

@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.core.AspectMode
 import com.example.core.PlayerSettings
+import com.example.core.RemoteThumbPolicy
 import com.example.core.ThumbMode
 import com.example.core.formatFileSize
 
@@ -140,6 +141,24 @@ fun SettingsDialog(
                         }
                     }
                 }
+
+                // 远程缩略图策略
+                TvSettingStepperRow(
+                    label = "远程自动抓缩略图",
+                    valueText = settings.remoteThumbPolicy.label,
+                    onStep = { dir ->
+                        val modes = RemoteThumbPolicy.entries
+                        val nextIdx = (settings.remoteThumbPolicy.ordinal + dir + modes.size) % modes.size
+                        onUpdateSettings { it.copy(remoteThumbPolicy = modes[nextIdx]) }
+                    },
+                    modifier = Modifier.testTag("remote_thumb_policy_row"),
+                )
+                Text(
+                    text = "夸克网盘优先使用官方缩略图（不自动抽视频帧）；最近观看的视频会自动保存播放画面。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
 
                 // 清理缓存
                 val clearShape = RoundedCornerShape(12.dp)
@@ -298,11 +317,12 @@ private fun TvSettingStepperRow(
     label: String,
     valueText: String,
     onStep: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {

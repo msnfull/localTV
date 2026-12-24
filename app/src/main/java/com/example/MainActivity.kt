@@ -12,9 +12,14 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.documentfile.provider.DocumentFile
 import com.example.ui.BrowserScreen
 import com.example.ui.LocalTvViewModel
+import com.example.ui.components.ConfirmAddFolderDialog
 import com.example.ui.player.PlayerScreen
 import com.example.ui.theme.LocalTvTheme
 
@@ -32,12 +37,14 @@ class MainActivity : ComponentActivity() {
             LocalTvTheme {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
 
+                var pendingSafUri by remember { mutableStateOf<Uri?>(null) }
+
                 // 零权限添加本地文件夹 / U 盘（SAF 持久化授权）
                 val folderPicker = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocumentTree(),
                 ) { uri: Uri? ->
                     if (uri != null) {
-                        viewModel.addSafFolder(uri)
+                        pendingSafUri = uri
                     }
                 }
 
@@ -60,6 +67,7 @@ class MainActivity : ComponentActivity() {
                         progressMap = state.progressMap,
                         onUpdateSettings = viewModel::updateSettings,
                         onSaveProgress = viewModel::onProgressSaved,
+                        onThumbSnapshotSaved = viewModel::onThumbSnapshotSaved,
                         onExit = viewModel::closePlayer,
                     )
                 } else {
@@ -74,7 +82,9 @@ class MainActivity : ComponentActivity() {
                                 }
                         },
                         onOpenStorageAccount = viewModel::openStorageAccount,
-                        onSaveStorageAccount = { acc -> viewModel.saveStorageAccount(acc, openAfterSave = false) },
+                        onSaveStorageAccount = { acc, autoSubs ->
+                            viewModel.saveStorageAccount(acc, openAfterSave = false, autoAddSubfolders = autoSubs)
+                        },
                         onDeleteStorageAccount = viewModel::deleteStorageAccount,
                         onTestStorageAccount = viewModel::testStorageAccount,
                         onPinFolder = viewModel::pinFolderSource,
@@ -101,6 +111,7 @@ class MainActivity : ComponentActivity() {
                         onSetShowSortDialog = viewModel::setShowSortDialog,
                         onSelectSortMode = viewModel::setSortMode,
                         onRefreshThumbs = viewModel::refreshThumbnails,
+                        onRefreshSingleThumb = viewModel::refreshSingleThumb,
                         onOpenContextMenu = viewModel::openContextMenu,
                         onDismissContextMenu = viewModel::dismissContextMenu,
                         onOpenKeyframePreview = viewModel::openKeyframePreview,
@@ -110,6 +121,24 @@ class MainActivity : ComponentActivity() {
                         onClearCache = viewModel::clearThumbnailCache,
                         onConsumeToast = viewModel::consumeToast,
                     )
+
+                    pendingSafUri?.let { uri ->
+                        val folderName = remember(uri) {
+                            runCatching {
+                                DocumentFile.fromTreeUri(this@MainActivity, uri)?.name?.takeIf { it.isNotBlank() }
+                            }.getOrNull()
+                                ?: uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')
+                                ?: "本地视频"
+                        }
+                        ConfirmAddFolderDialog(
+                            folderName = folderName,
+                            onConfirm = { autoSubs ->
+                                pendingSafUri = null
+                                viewModel.addSafFolder(uri, autoAddSubfolders = autoSubs)
+                            },
+                            onDismiss = { pendingSafUri = null },
+                        )
+                    }
                 }
             }
         }
