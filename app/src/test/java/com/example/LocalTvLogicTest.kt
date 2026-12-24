@@ -1,8 +1,12 @@
 package com.example
 
+import com.example.core.AlistClient
 import com.example.core.PlaybackProgress
 import com.example.core.SavedSource
+import com.example.core.StorageAccount
+import com.example.core.StorageProtocol
 import com.example.core.SubtitleCue
+import com.example.core.WebDavClient
 import com.example.core.cueTextAt
 import com.example.core.decodeText
 import com.example.core.filterContinueWatching
@@ -20,6 +24,7 @@ import com.example.core.scrubBucketMs
 import com.example.core.seekStep
 import com.example.core.stableThumbKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -205,6 +210,142 @@ class LocalTvLogicTest {
             resolveFolderDisplayPath(
                 "content://com.android.externalstorage.documents/tree/primary%3ADCIM%2FScreenrecords",
                 sources,
+            ),
+        )
+    }
+
+    @Test
+    fun `webdav url normalization auth header and display name work`() {
+        assertEquals("http://192.168.1.10:5244/dav", WebDavClient.normalizeUrl("  192.168.1.10:5244/dav/ "))
+        assertEquals("https://nas.example.com/videos", WebDavClient.normalizeUrl("https://nas.example.com/videos///"))
+        assertNull(WebDavClient.buildBasicAuthHeader("", ""))
+        assertEquals("Basic YWRtaW46MTIzNA==", WebDavClient.buildBasicAuthHeader("admin", "1234"))
+        assertEquals("电影库 (192.168.1.10)", WebDavClient.defaultDisplayName("http://192.168.1.10:5244/dav/%E7%94%B5%E5%BD%B1%E5%BA%93/"))
+    }
+
+    @Test
+    fun `webdav parsePropfindXml parses namespaces decodes names and skips self and dotfiles`() {
+        val xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <D:multistatus xmlns:D="DAV:">
+              <D:response>
+                <D:href>/dav/Videos/</D:href>
+                <D:propstat><D:prop>
+                  <D:resourcetype><D:collection/></D:resourcetype>
+                </D:prop></D:propstat>
+              </D:response>
+              <D:response>
+                <D:href>/dav/Videos/.hidden.mp4</D:href>
+                <D:propstat><D:prop>
+                  <D:getcontentlength>1024</D:getcontentlength>
+                </D:prop></D:propstat>
+              </D:response>
+              <D:response>
+                <D:href>/dav/Videos/%E5%8A%A8%E7%94%BB/</D:href>
+                <D:propstat><D:prop>
+                  <D:resourcetype><D:collection/></D:resourcetype>
+                  <D:getlastmodified>Mon, 01 Jan 2024 12:00:00 GMT</D:getlastmodified>
+                </D:prop></D:propstat>
+              </D:response>
+              <D:response>
+                <D:href>/dav/Videos/EP01%20%E6%B5%8B%E8%AF%95.mkv</D:href>
+                <D:propstat><D:prop>
+                  <D:displayname>EP01 测试.mkv</D:displayname>
+                  <D:getcontentlength>2048000</D:getcontentlength>
+                </D:prop></D:propstat>
+              </D:response>
+            </D:multistatus>
+        """.trimIndent()
+        val items = WebDavClient.parsePropfindXml(xml, "http://192.168.1.10:5244/dav/Videos/")
+        assertEquals(2, items.size)
+        assertTrue(items[0].isDirectory)
+        assertEquals("动画", items[0].name)
+        assertEquals("http://192.168.1.10:5244/dav/Videos/%E5%8A%A8%E7%94%BB", items[0].url)
+        assertEquals("EP01 测试.mkv", items[1].name)
+        assertEquals(2_048_000L, items[1].sizeBytes)
+        assertEquals(false, items[1].isDirectory)
+    }
+
+    @Test
+    fun `resolveFolderDisplayPath preserves casing for webdav subfolders`() {
+        val davRoot = SavedSource(
+            uriString = "http://192.168.1.10:5244/dav/Movies",
+            displayName = "家里NAS",
+            isSafTree = false,
+        )
+        assertEquals("家里NAS", resolveFolderDisplayPath("HTTP://192.168.1.10:5244/dav/Movies/", listOf(davRoot)))
+        assertEquals(
+            "家里NAS / BBC字母 / S01_1080P",
+            resolveFolderDisplayPath(
+                "http://192.168.1.10:5244/dav/Movies/BBC%E5%AD%97%E6%AF%8D/S01_1080P",
+                listOf(davRoot),
+            ),
+        )
+    }
+
+    @Test
+    fun `storage account normalizes urls paths and root uri per protocol`() {
+        val webdavAcc = StorageAccount(
+            id = "acc-1",
+            name = "家里NAS",
+            serverUrl = " 192.168.1.10:5244/// ",
+            initialPath = " dav/Movies/ ",
+            protocol = StorageProtocol.WEBDAV,
+        )
+        assertEquals("http://192.168.1.10:5244", webdavAcc.normalizedServerUrl)
+        assertEquals("/dav/Movies", webdavAcc.normalizedInitialPath)
+        assertEquals("http://192.168.1.10:5244/dav/Movies", webdavAcc.rootUriString)
+
+        val autoAcc = webdavAcc.copy(protocol = StorageProtocol.AUTO, initialPath = "")
+        assertEquals("", autoAcc.normalizedInitialPath)
+        assertEquals("http://192.168.1.10:5244", autoAcc.rootUriString)
+
+        val alistAcc = StorageAccount(
+            id = "alist-id",
+            name = "夸克",
+            serverUrl = "https://list.example.com/",
+            initialPath = "\\夸克\\电影\\",
+            protocol = StorageProtocol.ALIST,
+        )
+        assertEquals("https://list.example.com", alistAcc.normalizedServerUrl)
+        assertEquals("/夸克/电影", alistAcc.normalizedInitialPath)
+        assertEquals("alist://alist-id/夸克/电影", alistAcc.rootUriString)
+    }
+
+    @Test
+    fun `webdav isSameOrigin matches host case-insensitively and port strictly`() {
+        assertTrue(WebDavClient.isSameOrigin("http://192.168.1.10:5244/dav/a.mp4", "http://192.168.1.10:5244/d/b.mp4"))
+        assertTrue(WebDavClient.isSameOrigin("https://NAS.Example.com/a", "https://nas.example.com:443/b"))
+        assertFalse(WebDavClient.isSameOrigin("http://192.168.1.10:5244/a", "https://cdn.quark.cn/video.mp4"))
+        assertFalse(WebDavClient.isSameOrigin("http://192.168.1.10:5244/a", "http://192.168.1.10:5245/a"))
+        assertFalse(WebDavClient.isSameOrigin("http://192.168.1.10/a", "https://192.168.1.10/a"))
+    }
+
+    @Test
+    fun `alist uri build and parse preserve chinese spaces and plus signs`() {
+        assertEquals("alist://acc1", AlistClient.buildAlistUri("acc1", "/"))
+        assertEquals("acc1" to "/", AlistClient.parseAlistUri("alist://acc1"))
+        assertEquals("acc1" to "/", AlistClient.parseAlistUri("alist://acc1/"))
+
+        val built = AlistClient.buildAlistUri("acc1", "/电影/BBC 字母/1080P+HDR")
+        assertEquals("alist://acc1/%E7%94%B5%E5%BD%B1/BBC%20%E5%AD%97%E6%AF%8D/1080P%2BHDR", built)
+        assertEquals("acc1" to "/电影/BBC 字母/1080P+HDR", AlistClient.parseAlistUri(built))
+    }
+
+    @Test
+    fun `resolveFolderDisplayPath supports alist nested folders`() {
+        val alistRoot = SavedSource(
+            uriString = "alist://acc9/Movies",
+            displayName = "Alist网盘",
+            isSafTree = false,
+            accountId = "acc9",
+        )
+        assertEquals("Alist网盘", resolveFolderDisplayPath("alist://acc9/Movies/", listOf(alistRoot)))
+        assertEquals(
+            "Alist网盘 / BBC字母 / S01",
+            resolveFolderDisplayPath(
+                "alist://acc9/Movies/BBC%E5%AD%97%E6%AF%8D/S01",
+                listOf(alistRoot),
             ),
         )
     }

@@ -74,11 +74,11 @@ fun rememberVideoThumbnail(
     thumbMode: ThumbMode,
     refreshVersion: Int,
 ): LoadedThumb? {
-    var result by remember(entry.key, refreshVersion) {
+    var result by remember(entry.key, entry.uriString, entry.sizeBytes, entry.lastModified, refreshVersion) {
         mutableStateOf(if (refreshVersion == 0) thumbEngine.peekMemory(entry) else null)
     }
-    LaunchedEffect(entry.key, thumbMode, refreshVersion) {
-        if (result == null || refreshVersion > 0) {
+    LaunchedEffect(entry.key, entry.uriString, entry.sizeBytes, entry.lastModified, thumbMode, refreshVersion) {
+        if (result?.bitmap == null || refreshVersion > 0) {
             result = thumbEngine.loadThumb(
                 entry = entry,
                 thumbMode = thumbMode,
@@ -553,7 +553,12 @@ fun SourceCard(
 ) {
     FolderGridCard(
         name = source.displayName,
-        subtitle = if (source.isSafTree) "已授权本地/U盘目录" else "零权限私有目录",
+        subtitle = when {
+            source.isAlist -> "Alist / OpenList 存储"
+            source.isWebDav -> "远程 WebDAV 目录"
+            source.isSafTree -> "已授权本地/U盘目录"
+            else -> "零权限私有目录"
+        },
         isExternal = !source.isSafTree,
         onClick = onClick,
         onMenuAction = onMenuAction,
@@ -643,7 +648,11 @@ fun FolderThumbnailCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = if (source.isSafTree) LocalIcons.Folder else LocalIcons.SdStorage,
+                            imageVector = when {
+                                source.isWebDav -> LocalIcons.Cloud
+                                source.isSafTree -> LocalIcons.Folder
+                                else -> LocalIcons.SdStorage
+                            },
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
                             modifier = Modifier.size(38.dp),
@@ -665,13 +674,22 @@ fun FolderThumbnailCard(
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Icon(
-                            imageVector = if (source.isSafTree) LocalIcons.Folder else LocalIcons.SdStorage,
+                            imageVector = when {
+                                source.isWebDav -> LocalIcons.Cloud
+                                source.isSafTree -> LocalIcons.Folder
+                                else -> LocalIcons.SdStorage
+                            },
                             contentDescription = null,
                             tint = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(11.dp),
                         )
                         Text(
-                            text = if (source.isSafTree) "文件夹" else "私有目录",
+                            text = when {
+                                source.isAlist -> "Alist"
+                                source.isWebDav -> "WebDAV"
+                                source.isSafTree -> "文件夹"
+                                else -> "私有目录"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
                         )
@@ -702,9 +720,13 @@ fun FolderThumbnailCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (focused) "确认打开 · 菜单/长按管理"
-                    else if (source.isSafTree) "本地/U盘授权目录"
-                    else "零权限私有目录",
+                    text = when {
+                        focused -> "确认打开 · 菜单/长按管理"
+                        source.isAlist -> "Alist / OpenList 存储"
+                        source.isWebDav -> "远程 WebDAV 目录"
+                        source.isSafTree -> "本地/U盘授权目录"
+                        else -> "零权限私有目录"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

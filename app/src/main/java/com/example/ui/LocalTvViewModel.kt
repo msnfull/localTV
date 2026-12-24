@@ -12,9 +12,13 @@ import com.example.core.PlayerSession
 import com.example.core.PlayerSettings
 import com.example.core.SavedSource
 import com.example.core.SortMode
+import com.example.core.StorageAccount
+import com.example.core.StorageProtocol
 import com.example.core.SubtitleEntry
 import com.example.core.ThumbnailEngine
 import com.example.core.ViewMode
+import com.example.core.WebDavClient
+import com.example.core.WebDavConfig
 import com.example.core.extensionOf
 import com.example.core.isUriUnderSource
 import kotlinx.coroutines.Job
@@ -32,8 +36,10 @@ sealed interface ContextDialogTarget {
 data class BrowserUiState(
     val savedSources: List<SavedSource> = emptyList(),
     val appSources: List<SavedSource> = emptyList(),
+    val storageAccounts: List<StorageAccount> = emptyList(),
     val breadcrumbs: List<BreadcrumbItem> = emptyList(),
     val currentEntries: List<MediaEntry> = emptyList(),
+    val folderError: String? = null,
     val lastFocusedKey: String? = null,
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
@@ -74,12 +80,15 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
     private var folderPreviewJob: Job? = null
 
     init {
+        thumbEngine.authHeaderProvider = repository::authHeaderForUrl
+        thumbEngine.streamResolver = repository::resolvePlayableStreamBlocking
         refreshHome()
     }
 
     fun refreshHome() {
         val saved = repository.loadSavedSources()
         val appDirs = repository.appVideoDirectories()
+        val accounts = repository.loadStorageAccounts()
         val progressMap = repository.loadAllProgressMap()
         val settings = repository.loadSettings()
         val continueList = repository.loadContinueWatching(settings.continueWatchingPerFolderOnly)
@@ -129,6 +138,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 savedSources = saved,
                 appSources = appDirs,
+                storageAccounts = accounts,
                 progressMap = progressMap,
                 continueWatching = continueList,
                 folderPreviews = instantPreviews,
@@ -167,7 +177,77 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    suspend fun testWebDavConnection(config: WebDavConfig): Result<Int> =
+        WebDavClient.testConnection(config.url, config.username, config.password)
+
+    suspend fun testStorageAccount(account: StorageAccount): Result<Pair<StorageProtocol, Int>> =
+        repository.testStorageAccount(account)
+
+    fun saveStorageAccount(account: StorageAccount, openAfterSave: Boolean = false) {
+        viewModelScope.launch {
+            val isUpdate = _uiState.value.storageAccounts.any { it.id == account.id }
+            val source = repository.saveStorageAccount(account)
+            refreshHome()
+            showToast(if (isUpdate) "已保存账号修改：${source.displayName}" else "已添加存储空间：${source.displayName}")
+            if (openAfterSave) openRootSource(source)
+        }
+    }
+
+    fun deleteStorageAccount(account: StorageAccount) {
+        repository.deleteStorageAccount(account.id)
+        val state = _uiState.value
+        val firstCrumb = state.breadcrumbs.firstOrNull()?.uriString
+        val resetToRoot = firstCrumb != null &&
+            (firstCrumb == account.rootUriString || firstCrumb.startsWith("alist://${account.id}"))
+        refreshHome()
+        if (resetToRoot) {
+            _uiState.update {
+                it.copy(
+                    breadcrumbs = emptyList(),
+                    currentEntries = emptyList(),
+                    folderError = null,
+                    searchQuery = "",
+                    isSearchActive = false,
+                    contextDialogTarget = null,
+                )
+            }
+        } else {
+            _uiState.update { it.copy(contextDialogTarget = null) }
+        }
+        showToast("已删除存储空间：${account.name}")
+    }
+
+    fun openStorageAccount(account: StorageAccount) {
+        val source = _uiState.value.savedSources.firstOrNull { it.accountId == account.id }
+            ?: SavedSource(
+                uriString = account.rootUriString,
+                displayName = account.name,
+                isSafTree = false,
+                addedAt = account.addedAt,
+                accountId = account.id,
+            )
+        openRootSource(source)
+    }
+
+    fun addWebDavFolder(config: WebDavConfig) {
+        viewModelScope.launch {
+            val source = repository.addWebDavSource(config)
+            refreshHome()
+            showToast("已挂载 WebDAV：${source.displayName}")
+            openRootSource(source)
+        }
+    }
+
+    fun pinFolderSource(uriString: String, displayName: String, isSafTree: Boolean) {
+        viewModelScope.launch {
+            val source = repository.addPinnedFolderSource(uriString, displayName, isSafTree)
+            refreshHome()
+            showToast("已固定到首页：${source.displayName}")
+        }
+    }
+
     fun removeSafFolder(uriString: String) {
+        val wasWebDav = _uiState.value.savedSources.firstOrNull { it.uriString == uriString }?.isWebDav == true
         repository.removeSafSource(uriString)
         val state = _uiState.value
         val resetToRoot = state.breadcrumbs.firstOrNull()?.uriString == uriString
@@ -185,7 +265,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         } else {
             _uiState.update { it.copy(contextDialogTarget = null) }
         }
-        showToast("已移除文件夹授权")
+        showToast(if (wasWebDav) "已移除 WebDAV 挂载" else "已移除文件夹")
     }
 
     fun openRootSource(source: SavedSource) {
@@ -263,12 +343,14 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
 
     private fun loadCurrentFolder(uriString: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
+            _uiState.update { it.copy(isLoading = true, folderError = null) }
             val sort = _uiState.value.settings.sortMode
             val entries = repository.listDirectory(uriString, sort)
+            val err = if (entries.isEmpty()) repository.getLastDirectoryError(uriString) else null
             _uiState.update {
                 it.copy(
                     currentEntries = entries,
+                    folderError = err,
                     progressMap = repository.loadAllProgressMap(),
                     isLoading = false,
                 )
@@ -372,10 +454,29 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         repository.saveProgress(progress)
         _uiState.update { state ->
             val newMap = state.progressMap.toMutableMap().apply { put(progress.key, progress) }
+            val allSources = state.savedSources + state.appSources
+            val coverEntry = MediaEntry(
+                key = progress.key,
+                name = progress.title,
+                uriString = progress.uriString,
+                isDirectory = false,
+                sizeBytes = progress.sizeBytes,
+                lastModified = progress.lastModified,
+                extension = extensionOf(progress.title).uppercase(),
+            )
+            val updatedPreviews = state.folderPreviews.toMutableMap()
+            for (src in allSources) {
+                if (isUriUnderSource(progress.parentUriString ?: progress.uriString, src)) {
+                    val existing = updatedPreviews[src.uriString]
+                    updatedPreviews[src.uriString] = existing?.copy(coverVideo = coverEntry)
+                        ?: LocalStorageRepository.FolderPreview(coverVideo = coverEntry, summary = "")
+                }
+            }
             state.copy(
                 lastFocusedKey = progress.key,
                 progressMap = newMap,
                 continueWatching = repository.loadContinueWatching(state.settings.continueWatchingPerFolderOnly),
+                folderPreviews = updatedPreviews,
             )
         }
     }

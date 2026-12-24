@@ -26,15 +26,73 @@ enum class AspectMode(val label: String) {
     FILL("拉伸铺满"),
 }
 
+enum class StorageProtocol(val label: String, val shortLabel: String) {
+    AUTO("自动识别 (推荐)", "自动"),
+    WEBDAV("WebDAV 协议", "WebDAV"),
+    ALIST("Alist / OpenList", "Alist"),
+}
+
+@Immutable
+data class StorageAccount(
+    val id: String,
+    val name: String,
+    val serverUrl: String,
+    val initialPath: String = "",
+    val username: String = "",
+    val password: String = "",
+    val protocol: StorageProtocol = StorageProtocol.AUTO,
+    val addedAt: Long = System.currentTimeMillis(),
+) {
+    /** 组合服务地址与初始路径（无重复斜杠） */
+    val normalizedServerUrl: String
+        get() = serverUrl.trim().let { raw ->
+            if (raw.isEmpty()) ""
+            else if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw.trimEnd('/')
+            else "http://${raw.trimEnd('/')}"
+        }
+
+    val normalizedInitialPath: String
+        get() {
+            val p = initialPath.trim().replace('\\', '/').trim('/')
+            return if (p.isEmpty()) "" else "/$p"
+        }
+
+    val isAlistScheme: Boolean
+        get() = protocol == StorageProtocol.ALIST
+
+    val rootUriString: String
+        get() = if (isAlistScheme) {
+            "alist://$id$normalizedInitialPath"
+        } else {
+            val base = normalizedServerUrl
+            if (base.isEmpty()) "" else "$base$normalizedInitialPath"
+        }
+}
+
 @Immutable
 data class SavedSource(
     val uriString: String,
     val displayName: String,
     val isSafTree: Boolean,
     val addedAt: Long = System.currentTimeMillis(),
+    val accountId: String? = null,
 ) {
     val uri: Uri get() = Uri.parse(uriString)
+    val isAlist: Boolean
+        get() = uriString.startsWith("alist://", ignoreCase = true)
+    val isWebDav: Boolean
+        get() = isAlist ||
+            uriString.startsWith("http://", ignoreCase = true) ||
+            uriString.startsWith("https://", ignoreCase = true)
 }
+
+@Immutable
+data class WebDavConfig(
+    val url: String,
+    val displayName: String,
+    val username: String = "",
+    val password: String = "",
+)
 
 @Immutable
 data class MediaEntry(

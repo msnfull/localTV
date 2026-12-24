@@ -65,13 +65,19 @@ class MainActivity : ComponentActivity() {
                 } else {
                     BrowserScreen(
                         state = state,
+                        repository = viewModel.repository,
                         thumbEngine = viewModel.thumbEngine,
                         onAddFolder = {
                             runCatching { folderPicker.launch(null) }
                                 .onFailure {
-                                    viewModel.showToast("当前电视未内置文件夹选择器，可直接放入应用内置视频目录或用系统文件管理器打开视频")
+                                    viewModel.showToast("当前电视未内置文件夹选择器，可直接放入应用内置视频目录或挂载 WebDAV")
                                 }
                         },
+                        onOpenStorageAccount = viewModel::openStorageAccount,
+                        onSaveStorageAccount = { acc -> viewModel.saveStorageAccount(acc, openAfterSave = false) },
+                        onDeleteStorageAccount = viewModel::deleteStorageAccount,
+                        onTestStorageAccount = viewModel::testStorageAccount,
+                        onPinFolder = viewModel::pinFolderSource,
                         onPickVideo = {
                             runCatching {
                                 videoPicker.launch(

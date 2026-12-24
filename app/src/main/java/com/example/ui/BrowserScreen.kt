@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -68,11 +69,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.LocalStorageRepository
 import com.example.core.MediaEntry
 import com.example.core.PlaybackProgress
 import com.example.core.PlayerSettings
 import com.example.core.SavedSource
 import com.example.core.SortMode
+import com.example.core.StorageAccount
+import com.example.core.StorageProtocol
 import com.example.core.ThumbnailEngine
 import com.example.core.ViewMode
 import com.example.core.extensionOf
@@ -83,9 +87,12 @@ import com.example.ui.components.FolderThumbnailCard
 import com.example.ui.components.KeyframeStripDialog
 import com.example.ui.components.LocalIcons
 import com.example.ui.components.SettingsDialog
+import com.example.ui.components.StorageManagerDialog
 import com.example.ui.components.ThumbBadge
 import com.example.ui.components.TvActionDialog
+import com.example.ui.components.TvAddFolderDialog
 import com.example.ui.components.TvDialogAction
+import com.example.ui.components.TvSubfolderPickerDialog
 import com.example.ui.components.VideoGridCard
 import com.example.ui.components.VideoListRow
 import com.example.ui.components.rememberVideoThumbnail
@@ -104,8 +111,14 @@ import com.example.ui.theme.WatchedGreen
 @Composable
 fun BrowserScreen(
     state: BrowserUiState,
+    repository: LocalStorageRepository,
     thumbEngine: ThumbnailEngine,
     onAddFolder: () -> Unit,
+    onOpenStorageAccount: (StorageAccount) -> Unit,
+    onSaveStorageAccount: (StorageAccount) -> Unit,
+    onDeleteStorageAccount: (StorageAccount) -> Unit,
+    onTestStorageAccount: suspend (StorageAccount) -> Result<Pair<StorageProtocol, Int>>,
+    onPinFolder: (uriString: String, displayName: String, isSafTree: Boolean) -> Unit,
     onPickVideo: () -> Unit,
     onOpenSource: (SavedSource) -> Unit,
     onRemoveSource: (String) -> Unit,
@@ -131,6 +144,14 @@ fun BrowserScreen(
     onConsumeToast: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    var showAddSourceMenu by remember { mutableStateOf(false) }
+    var showSubfolderPicker by remember { mutableStateOf(false) }
+    var showStorageManager by remember { mutableStateOf(false) }
+    var storageOpenAddImmediately by remember { mutableStateOf(false) }
+    var storageEditAccount by remember { mutableStateOf<StorageAccount?>(null) }
+    val allRootSources = remember(state.savedSources, state.appSources) {
+        state.savedSources + state.appSources
+    }
 
     LaunchedEffect(state.statusToast) {
         state.statusToast?.let { msg ->
@@ -230,10 +251,20 @@ fun BrowserScreen(
 
                     if (state.isAtRoot) {
                         TvHeaderChip(
+                            icon = LocalIcons.Cloud,
+                            label = "存储空间",
+                            onClick = {
+                                storageEditAccount = null
+                                storageOpenAddImmediately = false
+                                showStorageManager = true
+                            },
+                            modifier = Modifier.testTag("storage_manager_button"),
+                        )
+                        TvHeaderChip(
                             icon = LocalIcons.CreateNewFolder,
                             label = "添加文件夹",
                             primary = true,
-                            onClick = onAddFolder,
+                            onClick = { showAddSourceMenu = true },
                             modifier = Modifier.testTag("add_folder_button"),
                         )
                         TvHeaderChip(
@@ -243,6 +274,20 @@ fun BrowserScreen(
                             modifier = Modifier.testTag("pick_video_button"),
                         )
                     } else {
+                        val currentCrumb = state.breadcrumbs.lastOrNull()
+                        val currentUri = currentCrumb?.uriString
+                        val alreadyPinned = currentUri != null && allRootSources.any { it.uriString == currentUri }
+                        if (currentCrumb != null && currentUri != null && !alreadyPinned) {
+                            val rootUri = state.breadcrumbs.firstOrNull()?.uriString
+                            val isFromSafTree = allRootSources.firstOrNull { it.uriString == rootUri }?.isSafTree == true
+                            TvHeaderChip(
+                                icon = Icons.Outlined.Check,
+                                label = "固定到首页",
+                                primary = true,
+                                onClick = { onPinFolder(currentUri, currentCrumb.label, isFromSafTree) },
+                                modifier = Modifier.testTag("pin_subfolder_header_button"),
+                            )
+                        }
                         TvHeaderChip(
                             icon = Icons.Outlined.Search,
                             label = "筛选",
@@ -317,7 +362,7 @@ fun BrowserScreen(
                     state = state,
                     gridColumns = gridColumns,
                     thumbEngine = thumbEngine,
-                    onAddFolder = onAddFolder,
+                    onAddFolder = { showAddSourceMenu = true },
                     onOpenSource = onOpenSource,
                     onMenuSource = { src -> onOpenContextMenu(ContextDialogTarget.FolderSource(src)) },
                     onPlayContinue = onPlayContinue,
@@ -331,6 +376,11 @@ fun BrowserScreen(
                     onOpenDirectory = onOpenDirectory,
                     onPlayEntry = onPlayEntry,
                     onMenuVideo = { entry -> onOpenContextMenu(ContextDialogTarget.VideoItem(entry)) },
+                    onOpenStorageManager = {
+                        storageEditAccount = null
+                        storageOpenAddImmediately = false
+                        showStorageManager = true
+                    },
                 )
             }
         }
@@ -372,24 +422,59 @@ fun BrowserScreen(
         }
         is ContextDialogTarget.FolderSource -> {
             val src = target.source
+            val isRemovable = state.savedSources.any { it.uriString == src.uriString }
+            val matchedAccount = src.accountId?.let { id -> state.storageAccounts.firstOrNull { it.id == id } }
+            val isAccountRoot = matchedAccount != null && src.uriString == matchedAccount.rootUriString
             TvActionDialog(
                 title = src.displayName,
-                subtitle = "文件夹管理",
+                subtitle = when {
+                    src.isAlist -> "Alist / OpenList 存储管理"
+                    src.isWebDav -> "WebDAV 挂载管理"
+                    else -> "文件夹管理"
+                },
                 actions = buildList {
                     add(
                         TvDialogAction("打开文件夹", LocalIcons.FolderOpen) {
                             onOpenSource(src)
                         }
                     )
+                    if (matchedAccount != null) {
+                        add(
+                            TvDialogAction("编辑账号", Icons.Outlined.Settings) {
+                                onDismissContextMenu()
+                                storageEditAccount = matchedAccount
+                                storageOpenAddImmediately = false
+                                showStorageManager = true
+                            }
+                        )
+                    }
+                    if (matchedAccount != null || src.isWebDav) {
+                        add(
+                            TvDialogAction("管理存储空间", LocalIcons.Cloud) {
+                                onDismissContextMenu()
+                                storageEditAccount = null
+                                storageOpenAddImmediately = false
+                                showStorageManager = true
+                            }
+                        )
+                    }
                     add(
                         TvDialogAction("刷新缩略图", Icons.Outlined.Refresh) {
                             onRefreshThumbs()
                         }
                     )
-                    if (src.isSafTree) {
+                    if (isRemovable || isAccountRoot) {
                         add(
-                            TvDialogAction("移除此授权文件夹", Icons.Outlined.Delete, isDestructive = true) {
-                                onRemoveSource(src.uriString)
+                            TvDialogAction(
+                                label = if (isAccountRoot || src.isWebDav) "删除此存储空间" else "移除此文件夹",
+                                icon = Icons.Outlined.Delete,
+                                isDestructive = true,
+                            ) {
+                                if (isAccountRoot && matchedAccount != null) {
+                                    onDeleteStorageAccount(matchedAccount)
+                                } else {
+                                    onRemoveSource(src.uriString)
+                                }
                             }
                         )
                     }
@@ -422,6 +507,64 @@ fun BrowserScreen(
             onUpdateSettings = onUpdateSettings,
             onClearCache = onClearCache,
             onDismiss = { onSetShowSettings(false) },
+        )
+    }
+
+    // 纯遥控器添加来源弹窗
+    if (showAddSourceMenu) {
+        TvAddFolderDialog(
+            hasExistingSources = allRootSources.isNotEmpty(),
+            onSelectWebDav = {
+                showAddSourceMenu = false
+                storageEditAccount = null
+                storageOpenAddImmediately = state.storageAccounts.isEmpty()
+                showStorageManager = true
+            },
+            onSelectSubfolderPicker = {
+                showAddSourceMenu = false
+                showSubfolderPicker = true
+            },
+            onSelectSystemSaf = {
+                showAddSourceMenu = false
+                onAddFolder()
+            },
+            onDismiss = { showAddSourceMenu = false },
+        )
+    }
+
+    // 纯遥控器子文件夹固定弹窗
+    if (showSubfolderPicker) {
+        TvSubfolderPickerDialog(
+            rootSources = allRootSources,
+            repository = repository,
+            onPinFolder = { uri, name, isSafTree ->
+                showSubfolderPicker = false
+                onPinFolder(uri, name, isSafTree)
+            },
+            onDismiss = { showSubfolderPicker = false },
+        )
+    }
+
+    // TVBox 风格「存储空间」多账号管理弹窗（WebDAV / Alist）
+    if (showStorageManager) {
+        StorageManagerDialog(
+            accounts = state.storageAccounts,
+            onOpenAccount = { acc ->
+                showStorageManager = false
+                storageEditAccount = null
+                storageOpenAddImmediately = false
+                onOpenStorageAccount(acc)
+            },
+            onSaveAccount = onSaveStorageAccount,
+            onDeleteAccount = onDeleteStorageAccount,
+            onTestAccount = onTestStorageAccount,
+            onDismiss = {
+                showStorageManager = false
+                storageEditAccount = null
+                storageOpenAddImmediately = false
+            },
+            initialEditingAccount = storageEditAccount,
+            openAddImmediately = storageOpenAddImmediately,
         )
     }
 }
@@ -680,7 +823,7 @@ private fun ContinueWatchingCard(
     onMenuAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val syntheticEntry = remember(progress.key) {
+    val syntheticEntry = remember(progress.key, progress.uriString, progress.sizeBytes, progress.lastModified) {
         MediaEntry(
             key = progress.key,
             name = progress.title,
@@ -810,18 +953,24 @@ private fun FolderContent(
     onOpenDirectory: (MediaEntry) -> Unit,
     onPlayEntry: (MediaEntry, Long?) -> Unit,
     onMenuVideo: (MediaEntry) -> Unit,
+    onOpenStorageManager: () -> Unit,
 ) {
     val firstItemFocus = remember { FocusRequester() }
     val restoreItemFocus = remember { FocusRequester() }
+    val errorActionFocus = remember { FocusRequester() }
     val entries = state.filteredEntries
 
-    LaunchedEffect(state.currentDirUri, state.isLoading, entries.size) {
-        if (!state.isLoading && entries.isNotEmpty()) {
-            if (state.lastFocusedKey != null && entries.any { it.key == state.lastFocusedKey }) {
-                runCatching { restoreItemFocus.requestFocus() }
-                    .onFailure { runCatching { firstItemFocus.requestFocus() } }
-            } else {
-                runCatching { firstItemFocus.requestFocus() }
+    LaunchedEffect(state.currentDirUri, state.isLoading, entries.size, state.folderError) {
+        if (!state.isLoading) {
+            if (entries.isNotEmpty()) {
+                if (state.lastFocusedKey != null && entries.any { it.key == state.lastFocusedKey }) {
+                    runCatching { restoreItemFocus.requestFocus() }
+                        .onFailure { runCatching { firstItemFocus.requestFocus() } }
+                } else {
+                    runCatching { firstItemFocus.requestFocus() }
+                }
+            } else if (!state.folderError.isNullOrBlank()) {
+                runCatching { errorActionFocus.requestFocus() }
             }
         }
     }
@@ -835,9 +984,48 @@ private fun FolderContent(
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "正在扫描本地视频…",
+                    text = "正在读取视频目录…",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        entries.isEmpty() && !state.folderError.isNullOrBlank() -> Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = LocalIcons.Cloud,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                    modifier = Modifier.size(56.dp),
+                )
+                Text(
+                    text = "远程目录读取失败",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = state.folderError,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Spacer(Modifier.height(4.dp))
+                TvHeaderChip(
+                    icon = LocalIcons.Cloud,
+                    label = "打开存储空间检查账号",
+                    primary = true,
+                    onClick = onOpenStorageManager,
+                    modifier = Modifier
+                        .focusRequester(errorActionFocus)
+                        .testTag("folder_error_storage_button"),
                 )
             }
         }

@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,8 +57,10 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.core.AspectMode
@@ -120,6 +123,9 @@ fun PlayerScreen(
     var subSizeSp by remember { mutableIntStateOf(settings.subSizeSp) }
     var subBottomPercent by remember { mutableIntStateOf(settings.subBottomPercent) }
     var subBackdrop by remember { mutableStateOf(settings.subBackdrop) }
+    val latestAutoPlayNext by rememberUpdatedState(settings.autoPlayNext)
+    val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
+    val latestSession by rememberUpdatedState(session)
 
     var showOsd by remember { mutableStateOf(false) }
     var showDrawer by remember { mutableStateOf(false) }
@@ -131,6 +137,7 @@ fun PlayerScreen(
     var commitSeekJob by remember { mutableStateOf<Job?>(null) }
     var hideOsdJob by remember { mutableStateOf<Job?>(null) }
     var scrubJob by remember { mutableStateOf<Job?>(null) }
+    var resolveStreamJob by remember { mutableStateOf<Job?>(null) }
 
     var countdownSec by remember { mutableIntStateOf(0) }
     var lastBackMs by remember { mutableLongStateOf(0L) }
@@ -178,11 +185,12 @@ fun PlayerScreen(
     }
 
     fun saveCurrentProgress() {
-        val entry = currentEntry ?: return
+        val sess = latestSession
+        val entry = sess.playlist.getOrNull(currentIndex) ?: return
         val dur = exoPlayer.duration
         if (dur <= 0L || exoPlayer.playbackState == Player.STATE_ENDED) return
         val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-        onSaveProgress(
+        latestOnSaveProgress(
             PlaybackProgress(
                 key = entry.key,
                 uriString = entry.uriString,
@@ -191,7 +199,7 @@ fun PlayerScreen(
                 durationMs = dur,
                 percent = ((pos * 100L) / dur).toInt().coerceIn(0, 100),
                 lastPlayedAt = System.currentTimeMillis(),
-                parentUriString = session.parentUriString,
+                parentUriString = sess.parentUriString,
                 sizeBytes = entry.sizeBytes,
                 lastModified = entry.lastModified,
             )
@@ -271,18 +279,65 @@ fun PlayerScreen(
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .setPreferredTextLanguage("zh")
             .build()
-        exoPlayer.setMediaItem(MediaItem.fromUri(entry.uri))
         val saved = repository.getProgress(entry.key)
         val resumeMs = explicitSeekMs
             ?: saved?.let { resumePosition(it.positionMs, it.durationMs) }
             ?: 0L
+        resolveStreamJob?.cancel()
+        val isRemote = entry.uriString.startsWith("http://", ignoreCase = true) ||
+            entry.uriString.startsWith("https://", ignoreCase = true) ||
+            entry.uriString.startsWith("alist://", ignoreCase = true)
+        if (isRemote) {
+            resolveStreamJob = scope.launch {
+                val resolved = repository.resolvePlayableStream(entry.uriString)
+                if (latestSession.playlist.getOrNull(currentIndex)?.key != entry.key) return@launch
+                if (!resolved.url.startsWith("http://", true) && !resolved.url.startsWith("https://", true)) {
+                    showHint("无法获取播放地址，请在「存储空间」检查账号或密码", 5000L)
+                    return@launch
+                }
+                val httpFactory = DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(10_000)
+                    .setReadTimeoutMs(20_000)
+                if (resolved.headers.isNotEmpty()) {
+                    httpFactory.setDefaultRequestProperties(resolved.headers)
+                }
+                val source = ProgressiveMediaSource.Factory(httpFactory)
+                    .createMediaSource(MediaItem.fromUri(resolved.url))
+                exoPlayer.setMediaSource(source, resumeMs)
+                exoPlayer.setPlaybackSpeed(speed)
+                exoPlayer.prepare()
+                exoPlayer.play()
+            }
+        } else {
+            // 原子化设置媒体项和续播起点，减少切集闪黑
+            exoPlayer.setMediaItem(MediaItem.fromUri(entry.uri), resumeMs)
+            exoPlayer.setPlaybackSpeed(speed)
+            exoPlayer.prepare()
+            exoPlayer.play()
+        }
         if (resumeMs > 0L) {
-            exoPlayer.seekTo(resumeMs)
             showHint("从 ${formatTime(resumeMs)} 继续播放（下键菜单可从头播放）", 3500L)
         }
-        exoPlayer.setPlaybackSpeed(speed)
-        exoPlayer.prepare()
-        exoPlayer.play()
+        // 切集瞬间先写入新剧集的播放记录，保证退出或闪退后「继续观看」立即切换到当前集
+        if (explicitSeekMs == null || explicitSeekMs == 0L) {
+            latestOnSaveProgress(
+                PlaybackProgress(
+                    key = entry.key,
+                    uriString = entry.uriString,
+                    title = entry.name,
+                    positionMs = resumeMs,
+                    durationMs = saved?.durationMs ?: 0L,
+                    percent = if ((saved?.durationMs ?: 0L) > 0L) {
+                        ((resumeMs * 100L) / saved!!.durationMs).toInt().coerceIn(0, 100)
+                    } else 0,
+                    lastPlayedAt = System.currentTimeMillis(),
+                    parentUriString = latestSession.parentUriString,
+                    sizeBytes = entry.sizeBytes,
+                    lastModified = entry.lastModified,
+                )
+            )
+        }
         entry.matchedSubtitleKey?.let { matchKey ->
             entry.subtitleUris.firstOrNull { it.key == matchKey }?.let { sub ->
                 loadExternalSubtitle(sub, entry)
@@ -300,6 +355,9 @@ fun PlayerScreen(
         showKeyframeDialog = false
         reclaimRootFocus()
     }
+
+    val latestSwitchEpisode by rememberUpdatedState(::switchEpisode)
+    val latestSaveCurrentProgress by rememberUpdatedState(::saveCurrentProgress)
 
     DisposableEffect(Unit) {
         val window = (context as? Activity)?.window
@@ -322,9 +380,10 @@ fun PlayerScreen(
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                 } else if (playbackState == Player.STATE_ENDED) {
-                    val entry = currentEntry
+                    val sess = latestSession
+                    val entry = sess.playlist.getOrNull(currentIndex)
                     if (entry != null && exoPlayer.duration > 0L) {
-                        onSaveProgress(
+                        latestOnSaveProgress(
                             PlaybackProgress(
                                 key = entry.key,
                                 uriString = entry.uriString,
@@ -333,15 +392,15 @@ fun PlayerScreen(
                                 durationMs = exoPlayer.duration,
                                 percent = 100,
                                 lastPlayedAt = System.currentTimeMillis(),
-                                parentUriString = session.parentUriString,
+                                parentUriString = sess.parentUriString,
                                 sizeBytes = entry.sizeBytes,
                                 lastModified = entry.lastModified,
                             )
                         )
                     }
-                    if (settings.autoPlayNext && currentIndex < episodes.lastIndex) {
+                    if (latestAutoPlayNext && currentIndex < sess.playlist.lastIndex) {
                         countdownSec = 0
-                        switchEpisode(currentIndex + 1)
+                        latestSwitchEpisode(currentIndex + 1, null)
                     } else {
                         showOsd = false
                         showDrawer = true
@@ -366,7 +425,7 @@ fun PlayerScreen(
         exoPlayer.addListener(listener)
 
         onDispose {
-            saveCurrentProgress()
+            latestSaveCurrentProgress()
             exoPlayer.removeListener(listener)
             exoPlayer.release()
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -567,6 +626,9 @@ fun PlayerScreen(
                     useController = false
                     isFocusable = false
                     subtitleView?.visibility = android.view.View.GONE
+                    // 切集重置时保留最后一帧画面，避免黑屏闪烁
+                    setKeepContentOnPlayerReset(true)
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
                     player = exoPlayer
                     this.resizeMode = resizeMode
                 }

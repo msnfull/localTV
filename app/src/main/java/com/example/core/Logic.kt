@@ -354,6 +354,27 @@ fun extractUriPath(uriString: String?): String? {
     val docMarker = "/document/"
     val treeMarker = "/tree/"
     val rawPath = when {
+        decoded.startsWith("alist://", ignoreCase = true) -> {
+            val noQuery = decoded.substringBefore('?')
+            val schemeEnd = noQuery.indexOf("://") + 3
+            val pathStart = noQuery.indexOf('/', startIndex = schemeEnd)
+            if (pathStart >= 0) {
+                noQuery.substring(0, pathStart).lowercase() + noQuery.substring(pathStart)
+            } else {
+                noQuery.lowercase()
+            }
+        }
+        decoded.startsWith("http://", ignoreCase = true) ||
+            decoded.startsWith("https://", ignoreCase = true) -> {
+            val noQuery = decoded.substringBefore('?')
+            val schemeEnd = noQuery.indexOf("://") + 3
+            val pathStart = noQuery.indexOf('/', startIndex = schemeEnd)
+            if (pathStart >= 0) {
+                noQuery.substring(0, pathStart).lowercase() + noQuery.substring(pathStart)
+            } else {
+                noQuery.lowercase()
+            }
+        }
         decoded.startsWith("file://") -> decoded.removePrefix("file://")
         docMarker in decoded -> decoded.substringAfterLast(docMarker)
         treeMarker in decoded -> decoded.substringAfterLast(treeMarker)

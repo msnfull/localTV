@@ -10,19 +10,28 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 零权限本地媒体仓库：
+ * 零权限本地媒体仓库 + TVBox 风格存储空间（WebDAV / Alist）管理：
  * - 通过 SAF (OpenDocumentTree) 持久化授权浏览本地文件夹 / U 盘
  * - 自动扫描应用私有内置及外接存储视频目录（getExternalFilesDirs）
+ * - 支持多账号 WebDAV 与 Alist / OpenList 存储空间增删改查、连通测试与直链解析
  * - 本地保存播放进度、继续观看列表与播放器偏好设置
- * - 纯离线设计，不依赖网络
  */
 class LocalStorageRepository(private val context: Context) {
 
     private val sourcesPrefs = context.getSharedPreferences("localtv_sources", Context.MODE_PRIVATE)
+    private val webDavCredsPrefs = context.getSharedPreferences("localtv_webdav_creds", Context.MODE_PRIVATE)
+    private val storageAccountsPrefs = context.getSharedPreferences("localtv_storage_accounts", Context.MODE_PRIVATE)
     private val progressPrefs = context.getSharedPreferences("localtv_progress", Context.MODE_PRIVATE)
     private val settingsPrefs = context.getSharedPreferences("localtv_settings", Context.MODE_PRIVATE)
+
+    private val lastDirErrors = ConcurrentHashMap<String, String>()
+
+    fun getLastDirectoryError(uriString: String?): String? =
+        uriString?.let { lastDirErrors[it] }
 
     // ---------------- 来源管理（SAF 文件夹 + 应用私有目录） ----------------
 
@@ -41,11 +50,218 @@ class LocalStorageRepository(private val context: Context) {
                             displayName = obj.optString("name", "视频文件夹"),
                             isSafTree = obj.optBoolean("isSafTree", true),
                             addedAt = obj.optLong("addedAt", 0L),
+                            accountId = obj.optString("accountId").takeIf { it.isNotBlank() },
                         )
                     )
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    // ---------------- TVBox 风格存储空间账号管理（增 / 删 / 改 / 测） ----------------
+
+    fun loadStorageAccounts(): List<StorageAccount> {
+        migrateLegacyWebDavIfNeeded()
+        val raw = storageAccountsPrefs.getString("accounts_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val serverUrl = obj.optString("serverUrl").takeIf { it.isNotBlank() } ?: continue
+                    val protoName = obj.optString("protocol", StorageProtocol.AUTO.name)
+                    val proto = StorageProtocol.entries.firstOrNull { it.name == protoName }
+                        ?: StorageProtocol.AUTO
+                    add(
+                        StorageAccount(
+                            id = id,
+                            name = obj.optString("name", "存储空间"),
+                            serverUrl = serverUrl,
+                            initialPath = obj.optString("initialPath", ""),
+                            username = obj.optString("username", ""),
+                            password = obj.optString("password", ""),
+                            protocol = proto,
+                            addedAt = obj.optLong("addedAt", 0L),
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun getStorageAccount(accountId: String): StorageAccount? =
+        loadStorageAccounts().firstOrNull { it.id == accountId }
+
+    fun saveStorageAccount(account: StorageAccount): SavedSource {
+        val cleanId = account.id.ifBlank { UUID.randomUUID().toString() }
+        val cleanServer = WebDavClient.normalizeUrl(account.serverUrl)
+        val cleanPath = account.normalizedInitialPath
+        val cleanName = account.name.trim().ifEmpty {
+            WebDavClient.defaultDisplayName("$cleanServer$cleanPath")
+        }
+        val finalAccount = account.copy(
+            id = cleanId,
+            name = cleanName,
+            serverUrl = cleanServer,
+            initialPath = cleanPath,
+            username = account.username.trim(),
+        )
+        AlistClient.clearToken(cleanId)
+
+        val current = loadStorageAccounts().toMutableList()
+        val existingIdx = current.indexOfFirst { it.id == cleanId }
+        if (existingIdx >= 0) current[existingIdx] = finalAccount
+        else current.add(0, finalAccount)
+        persistStorageAccounts(current)
+
+        val rootUri = finalAccount.rootUriString
+        if (finalAccount.protocol != StorageProtocol.ALIST) {
+            val creds = JSONObject()
+                .put("user", finalAccount.username)
+                .put("pass", finalAccount.password)
+            webDavCredsPrefs.edit().putString(rootUri, creds.toString()).apply()
+        }
+
+        val savedSources = loadSavedSources().filterNot {
+            it.accountId == cleanId || it.uriString == rootUri
+        }.toMutableList()
+        val source = SavedSource(
+            uriString = rootUri,
+            displayName = cleanName,
+            isSafTree = false,
+            addedAt = finalAccount.addedAt,
+            accountId = cleanId,
+        )
+        savedSources.add(0, source)
+        persistSources(savedSources)
+        return source
+    }
+
+    fun deleteStorageAccount(accountId: String) {
+        val target = getStorageAccount(accountId)
+        val remaining = loadStorageAccounts().filterNot { it.id == accountId }
+        persistStorageAccounts(remaining)
+        AlistClient.clearToken(accountId)
+
+        val targetRoot = target?.rootUriString
+        val sources = loadSavedSources().filterNot { src ->
+            src.accountId == accountId ||
+                (targetRoot != null && (src.uriString == targetRoot || src.uriString.startsWith("$targetRoot/"))) ||
+                src.uriString.startsWith("alist://$accountId")
+        }
+        persistSources(sources)
+        if (targetRoot != null) {
+            webDavCredsPrefs.edit().remove(targetRoot).apply()
+            lastDirErrors.remove(targetRoot)
+        }
+    }
+
+    /**
+     * 测试存储空间连通性：
+     * - AUTO 模式先按路径智能尝试（含 /dav 优先 WebDAV，否则优先 Alist），失败自动切换另一种协议
+     * - 返回 (实际识别协议, 根目录条目数)
+     */
+    suspend fun testStorageAccount(account: StorageAccount): Result<Pair<StorageProtocol, Int>> {
+        val clean = account.copy(
+            serverUrl = WebDavClient.normalizeUrl(account.serverUrl),
+            initialPath = account.normalizedInitialPath,
+        )
+        if (clean.serverUrl.isEmpty()) {
+            return Result.failure(IllegalArgumentException("请输入服务地址（例如 http://192.168.1.10:5244/）"))
+        }
+        return when (clean.protocol) {
+            StorageProtocol.WEBDAV -> {
+                val url = "${clean.serverUrl}${clean.initialPath}"
+                WebDavClient.testConnection(url, clean.username, clean.password)
+                    .map { StorageProtocol.WEBDAV to it }
+            }
+            StorageProtocol.ALIST -> {
+                AlistClient.testConnection(clean)
+                    .map { StorageProtocol.ALIST to it }
+            }
+            StorageProtocol.AUTO -> {
+                val preferWebDav = clean.initialPath.equals("/dav", ignoreCase = true) ||
+                    clean.initialPath.startsWith("/dav/", ignoreCase = true)
+                val davUrl = "${clean.serverUrl}${clean.initialPath}"
+                if (preferWebDav) {
+                    val davRes = WebDavClient.testConnection(davUrl, clean.username, clean.password)
+                    if (davRes.isSuccess) return Result.success(StorageProtocol.WEBDAV to davRes.getOrThrow())
+                    val alistRes = AlistClient.testConnection(clean)
+                    if (alistRes.isSuccess) return Result.success(StorageProtocol.ALIST to alistRes.getOrThrow())
+                    Result.failure(davRes.exceptionOrNull() ?: IllegalStateException("连接失败"))
+                } else {
+                    val alistRes = AlistClient.testConnection(clean)
+                    if (alistRes.isSuccess) return Result.success(StorageProtocol.ALIST to alistRes.getOrThrow())
+                    val davRes = WebDavClient.testConnection(davUrl, clean.username, clean.password)
+                    if (davRes.isSuccess) return Result.success(StorageProtocol.WEBDAV to davRes.getOrThrow())
+                    Result.failure(davRes.exceptionOrNull() ?: alistRes.exceptionOrNull() ?: IllegalStateException("连接失败"))
+                }
+            }
+        }
+    }
+
+    private fun migrateLegacyWebDavIfNeeded() {
+        if (storageAccountsPrefs.getBoolean("legacy_migrated", false)) return
+        val existingRaw = storageAccountsPrefs.getString("accounts_json", null)
+        if (!existingRaw.isNullOrBlank()) {
+            storageAccountsPrefs.edit().putBoolean("legacy_migrated", true).apply()
+            return
+        }
+        val legacySources = loadSavedSources().filter {
+            it.uriString.startsWith("http://", true) || it.uriString.startsWith("https://", true)
+        }
+        if (legacySources.isNotEmpty()) {
+            val migrated = mutableListOf<StorageAccount>()
+            val updatedSources = loadSavedSources().toMutableList()
+            for (src in legacySources) {
+                val id = UUID.randomUUID().toString()
+                val credsRaw = webDavCredsPrefs.getString(src.uriString, null)
+                val (user, pass) = if (!credsRaw.isNullOrBlank()) {
+                    runCatching {
+                        val obj = JSONObject(credsRaw)
+                        obj.optString("user", "") to obj.optString("pass", "")
+                    }.getOrDefault("" to "")
+                } else "" to ""
+                val schemeEnd = src.uriString.indexOf("://") + 3
+                val pathIdx = src.uriString.indexOf('/', startIndex = schemeEnd)
+                val server = if (pathIdx >= 0) src.uriString.substring(0, pathIdx) else src.uriString
+                val initPath = if (pathIdx >= 0) src.uriString.substring(pathIdx) else ""
+                migrated += StorageAccount(
+                    id = id,
+                    name = src.displayName,
+                    serverUrl = server,
+                    initialPath = initPath,
+                    username = user,
+                    password = pass,
+                    protocol = StorageProtocol.WEBDAV,
+                    addedAt = src.addedAt,
+                )
+                val idx = updatedSources.indexOfFirst { it.uriString == src.uriString }
+                if (idx >= 0) updatedSources[idx] = updatedSources[idx].copy(accountId = id)
+            }
+            persistStorageAccounts(migrated)
+            persistSources(updatedSources)
+        }
+        storageAccountsPrefs.edit().putBoolean("legacy_migrated", true).apply()
+    }
+
+    private fun persistStorageAccounts(list: List<StorageAccount>) {
+        val arr = JSONArray()
+        list.forEach { acc ->
+            arr.put(
+                JSONObject()
+                    .put("id", acc.id)
+                    .put("name", acc.name)
+                    .put("serverUrl", acc.serverUrl)
+                    .put("initialPath", acc.initialPath)
+                    .put("username", acc.username)
+                    .put("password", acc.password)
+                    .put("protocol", acc.protocol.name)
+                    .put("addedAt", acc.addedAt)
+            )
+        }
+        storageAccountsPrefs.edit().putString("accounts_json", arr.toString()).apply()
     }
 
     fun addSafSource(uri: Uri): SavedSource {
@@ -66,14 +282,139 @@ class LocalStorageRepository(private val context: Context) {
         return added
     }
 
+    fun addWebDavSource(config: WebDavConfig): SavedSource {
+        val normalizedUrl = WebDavClient.normalizeUrl(config.url)
+        val schemeEnd = normalizedUrl.indexOf("://") + 3
+        val pathIdx = normalizedUrl.indexOf('/', startIndex = schemeEnd)
+        val server = if (pathIdx >= 0) normalizedUrl.substring(0, pathIdx) else normalizedUrl
+        val initPath = if (pathIdx >= 0) normalizedUrl.substring(pathIdx) else ""
+        val display = config.displayName.trim().ifEmpty { WebDavClient.defaultDisplayName(normalizedUrl) }
+        return saveStorageAccount(
+            StorageAccount(
+                id = UUID.randomUUID().toString(),
+                name = display,
+                serverUrl = server,
+                initialPath = initPath,
+                username = config.username.trim(),
+                password = config.password,
+                protocol = StorageProtocol.WEBDAV,
+            )
+        )
+    }
+
+    /** 将已授权目录或 WebDAV/Alist 内的任意子文件夹固定到首页（纯遥控器操作） */
+    fun addPinnedFolderSource(
+        uriString: String,
+        displayName: String,
+        isSafTree: Boolean,
+        accountId: String? = null,
+    ): SavedSource {
+        val cleanUri = if (uriString.startsWith("http://", true) || uriString.startsWith("https://", true)) {
+            WebDavClient.normalizeUrl(uriString)
+        } else {
+            uriString
+        }
+        val resolvedAccountId = accountId ?: AlistClient.parseAlistUri(cleanUri)?.first
+        val current = loadSavedSources().filterNot { it.uriString == cleanUri }.toMutableList()
+        val added = SavedSource(
+            uriString = cleanUri,
+            displayName = displayName,
+            isSafTree = isSafTree,
+            accountId = resolvedAccountId,
+        )
+        current.add(0, added)
+        persistSources(current)
+        return added
+    }
+
+    fun authHeaderForUrl(url: String): String? {
+        if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return null
+        val target = WebDavClient.normalizeUrl(url)
+        // 优先匹配新版 StorageAccount
+        val matchedAccount = loadStorageAccounts()
+            .filter { it.protocol != StorageProtocol.ALIST }
+            .mapNotNull { acc ->
+                val root = acc.rootUriString
+                if (target == root || target.startsWith("$root/") || target == acc.normalizedServerUrl) {
+                    acc to root.length
+                } else {
+                    null
+                }
+            }
+            .maxByOrNull { it.second }
+            ?.first
+        if (matchedAccount != null) {
+            return WebDavClient.buildBasicAuthHeader(matchedAccount.username, matchedAccount.password)
+        }
+        // 回退旧版 SharedPreferences 凭据
+        var bestKey: String? = null
+        for (key in webDavCredsPrefs.all.keys) {
+            if (target == key || target.startsWith("$key/")) {
+                if (bestKey == null || key.length > bestKey.length) {
+                    bestKey = key
+                }
+            }
+        }
+        val raw = bestKey?.let { webDavCredsPrefs.getString(it, null) } ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            WebDavClient.buildBasicAuthHeader(
+                obj.optString("user", ""),
+                obj.optString("pass", ""),
+            )
+        }.getOrNull()
+    }
+
+    /** 同步解析可播放直链（供 ThumbnailEngine 后台线程调用，自动处理 Alist raw_url 与 302 跨域鉴权剥离） */
+    fun resolvePlayableStreamBlocking(uriString: String): ResolvedStream {
+        return when {
+            uriString.startsWith("alist://", ignoreCase = true) -> {
+                val (accountId, filePath) = AlistClient.parseAlistUri(uriString)
+                    ?: return ResolvedStream(uriString)
+                val account = getStorageAccount(accountId) ?: return ResolvedStream(uriString)
+                AlistClient.resolveRawUrlBlocking(account, filePath) ?: ResolvedStream(uriString)
+            }
+            uriString.startsWith("http://", ignoreCase = true) ||
+                uriString.startsWith("https://", ignoreCase = true) -> {
+                WebDavClient.resolvePlaybackStreamBlocking(uriString, authHeaderForUrl(uriString))
+            }
+            else -> ResolvedStream(uriString)
+        }
+    }
+
+    suspend fun resolvePlayableStream(uriString: String): ResolvedStream = withContext(Dispatchers.IO) {
+        resolvePlayableStreamBlocking(uriString)
+    }
+
     fun removeSafSource(uriString: String) {
+        val removed = loadSavedSources().firstOrNull { it.uriString == uriString }
+        // 若是远程存储账号的根卡片，则联动清理存储空间账号
+        if (removed?.accountId != null) {
+            val acc = getStorageAccount(removed.accountId)
+            if (acc != null && acc.rootUriString == uriString) {
+                deleteStorageAccount(acc.id)
+                return
+            }
+        }
         val current = loadSavedSources().filterNot { it.uriString == uriString }
         persistSources(current)
-        runCatching {
-            context.contentResolver.releasePersistableUriPermission(
-                Uri.parse(uriString),
-                Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
+        if (removed?.isWebDav == true) {
+            webDavCredsPrefs.edit().remove(uriString).apply()
+            lastDirErrors.remove(uriString)
+        } else if (removed?.isSafTree == true) {
+            // 仅当没有其他已固定子目录共享同一 SAF tree 授权时才释放 persistable permission
+            val otherSharesTree = current.any {
+                it.isSafTree && extractUriPath(it.uriString)?.substringBefore('/') ==
+                    extractUriPath(uriString)?.substringBefore('/')
+            }
+            if (!otherSharesTree) {
+                runCatching {
+                    context.contentResolver.releasePersistableUriPermission(
+                        Uri.parse(uriString),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+            }
         }
     }
 
@@ -86,6 +427,7 @@ class LocalStorageRepository(private val context: Context) {
                     .put("name", src.displayName)
                     .put("isSafTree", src.isSafTree)
                     .put("addedAt", src.addedAt)
+                    .put("accountId", src.accountId ?: "")
             )
         }
         sourcesPrefs.edit().putString("sources_json", arr.toString()).apply()
@@ -115,13 +457,123 @@ class LocalStorageRepository(private val context: Context) {
     // ---------------- 目录扫描 ----------------
 
     suspend fun listDirectory(uriString: String, sortMode: SortMode): List<MediaEntry> = withContext(Dispatchers.IO) {
-        val uri = Uri.parse(uriString)
-        val rawEntries = when (uri.scheme) {
-            "content" -> listSafDirectory(uri)
-            "file" -> listFileDirectory(File(uri.path ?: return@withContext emptyList()))
-            else -> emptyList()
+        lastDirErrors.remove(uriString)
+        val rawEntries = when {
+            uriString.startsWith("alist://", true) -> {
+                listAlistDirectory(uriString)
+            }
+            uriString.startsWith("http://", true) || uriString.startsWith("https://", true) -> {
+                listWebDavDirectory(uriString)
+            }
+            else -> {
+                val uri = Uri.parse(uriString)
+                when (uri.scheme) {
+                    "content" -> listSafDirectory(uri)
+                    "file" -> listFileDirectory(File(uri.path ?: return@withContext emptyList()))
+                    else -> emptyList()
+                }
+            }
         }
         sortEntries(rawEntries, sortMode)
+    }
+
+    private suspend fun listAlistDirectory(uriString: String): List<MediaEntry> {
+        val (accountId, dirPath) = AlistClient.parseAlistUri(uriString) ?: run {
+            lastDirErrors[uriString] = "无效的 Alist 地址"
+            return emptyList()
+        }
+        val account = getStorageAccount(accountId) ?: run {
+            lastDirErrors[uriString] = "存储空间账号已删除，请在「存储空间」中重新添加"
+            return emptyList()
+        }
+        val res = AlistClient.listDirectory(account, dirPath)
+        val items = res.getOrElse { err ->
+            lastDirErrors[uriString] = err.message ?: "Alist 目录读取失败"
+            return emptyList()
+        }
+        val subs = items
+            .filter { !it.isDirectory && isSubtitleName(it.name) }
+            .map { child ->
+                SubtitleEntry(
+                    key = child.uriString,
+                    name = child.name,
+                    uriString = child.uriString,
+                    extension = extensionOf(child.name),
+                )
+            }
+
+        return items.mapNotNull { child ->
+            when {
+                child.isDirectory -> MediaEntry(
+                    key = child.uriString,
+                    name = child.name,
+                    uriString = child.uriString,
+                    isDirectory = true,
+                    lastModified = child.lastModified,
+                )
+                isVideoName(child.name) -> {
+                    val (matchedList, hasMatch) = matchSubtitles(child.name, subs) { it.name }
+                    MediaEntry(
+                        key = child.uriString,
+                        name = child.name,
+                        uriString = child.uriString,
+                        isDirectory = false,
+                        sizeBytes = child.sizeBytes,
+                        lastModified = child.lastModified,
+                        extension = extensionOf(child.name).uppercase(),
+                        subtitleUris = matchedList,
+                        matchedSubtitleKey = if (hasMatch) matchedList.firstOrNull()?.key else null,
+                    )
+                }
+                else -> null
+            }
+        }
+    }
+
+    private suspend fun listWebDavDirectory(dirUrl: String): List<MediaEntry> {
+        val auth = authHeaderForUrl(dirUrl)
+        val res = WebDavClient.listDirectory(dirUrl, auth)
+        val items = res.getOrElse { err ->
+            lastDirErrors[dirUrl] = err.message ?: "WebDAV 目录读取失败"
+            return emptyList()
+        }
+        val subs = items
+            .filter { !it.isDirectory && isSubtitleName(it.name) }
+            .map { child ->
+                SubtitleEntry(
+                    key = child.url,
+                    name = child.name,
+                    uriString = child.url,
+                    extension = extensionOf(child.name),
+                )
+            }
+
+        return items.mapNotNull { child ->
+            when {
+                child.isDirectory -> MediaEntry(
+                    key = child.url,
+                    name = child.name,
+                    uriString = child.url,
+                    isDirectory = true,
+                    lastModified = child.lastModified,
+                )
+                isVideoName(child.name) -> {
+                    val (matchedList, hasMatch) = matchSubtitles(child.name, subs) { it.name }
+                    MediaEntry(
+                        key = child.url,
+                        name = child.name,
+                        uriString = child.url,
+                        isDirectory = false,
+                        sizeBytes = child.sizeBytes,
+                        lastModified = child.lastModified,
+                        extension = extensionOf(child.name).uppercase(),
+                        subtitleUris = matchedList,
+                        matchedSubtitleKey = if (hasMatch) matchedList.firstOrNull()?.key else null,
+                    )
+                }
+                else -> null
+            }
+        }
     }
 
     data class FolderPreview(
@@ -142,7 +594,12 @@ class LocalStorageRepository(private val context: Context) {
         val videos = topEntries.filter { !it.isDirectory }
 
         val summary = when {
-            dirs.isEmpty() && videos.isEmpty() -> if (source.isSafTree) "空目录" else "暂无视频"
+            dirs.isEmpty() && videos.isEmpty() -> when {
+                source.isAlist -> "Alist"
+                source.isWebDav -> "WebDAV"
+                source.isSafTree -> "空目录"
+                else -> "暂无视频"
+            }
             dirs.isNotEmpty() && videos.isNotEmpty() -> "${dirs.size} 目录 · ${videos.size} 视频"
             dirs.isNotEmpty() -> "${dirs.size} 个子目录"
             else -> "${videos.size} 个视频"
@@ -160,9 +617,10 @@ class LocalStorageRepository(private val context: Context) {
             )
         }
 
+        // WebDAV 不做递归深扫，避免启动首页时向远端服务器发出大量 PROPFIND 请求
         val cover = progressCover
             ?: videos.firstOrNull()
-            ?: findFirstVideoNested(dirs, maxDepth = 2)
+            ?: if (source.isWebDav) null else findFirstVideoNested(dirs, maxDepth = 2)
 
         FolderPreview(
             coverVideo = cover,
@@ -380,6 +838,22 @@ class LocalStorageRepository(private val context: Context) {
     }
 
     suspend fun readSubtitleBytes(sub: SubtitleEntry): ByteArray? = withContext(Dispatchers.IO) {
+        if (sub.uriString.startsWith("alist://", true)) {
+            val stream = resolvePlayableStreamBlocking(sub.uriString)
+            if (!stream.url.startsWith("http://", true) && !stream.url.startsWith("https://", true)) {
+                return@withContext null
+            }
+            return@withContext WebDavClient.readBytes(
+                url = stream.url,
+                authHeader = stream.headers["Authorization"],
+            )
+        }
+        if (sub.uriString.startsWith("http://", true) || sub.uriString.startsWith("https://", true)) {
+            return@withContext WebDavClient.readBytes(
+                url = sub.uriString,
+                authHeader = authHeaderForUrl(sub.uriString),
+            )
+        }
         runCatching {
             val uri = sub.uri
             if (uri.scheme == "file") {

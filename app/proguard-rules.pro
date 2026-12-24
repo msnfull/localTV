@@ -24,3 +24,8 @@
 -keep class androidx.media3.exoplayer.trackselection.** { *; }
 -keep class androidx.media3.ui.** { *; }
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# OkHttp optional TLS platform providers (not bundled on Android)
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**

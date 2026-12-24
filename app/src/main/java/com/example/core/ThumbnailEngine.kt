@@ -37,6 +37,10 @@ data class LoadedThumb(
 class ThumbnailEngine(private val context: Context) {
 
     private val appContext = context.applicationContext
+    @Volatile
+    var authHeaderProvider: ((String) -> String?)? = null
+    @Volatile
+    var streamResolver: ((String) -> ResolvedStream?)? = null
     private val cacheDir = File(appContext.cacheDir, "thumbs_v2").apply { mkdirs() }
     private val metaPrefs = appContext.getSharedPreferences("localtv_thumb_meta", Context.MODE_PRIVATE)
 
@@ -74,21 +78,25 @@ class ThumbnailEngine(private val context: Context) {
     ): LoadedThumb {
         val key = stableThumbKey(entry.uriString, entry.sizeBytes, entry.lastModified)
         if (!forceRefresh) {
-            memoryCache.get(key)?.let { return it }
+            memoryCache.get(key)?.takeIf { it.bitmap != null }?.let { return it }
         }
         return withContext(decodeDispatcher) {
             if (!forceRefresh) {
-                memoryCache.get(key)?.let { return@withContext it }
+                memoryCache.get(key)?.takeIf { it.bitmap != null }?.let { return@withContext it }
                 fromDisk(key)?.let { loaded ->
-                    memoryCache.put(key, loaded)
-                    return@withContext loaded
+                    if (loaded.bitmap != null) {
+                        memoryCache.put(key, loaded)
+                        return@withContext loaded
+                    }
                 }
             }
             val decoded = decodeBestThumb(entry.uri, thumbMode)
-            if (decoded.bitmap != null || decoded.meta.durationMs > 0L) {
+            if (decoded.bitmap != null) {
                 memoryCache.put(key, decoded)
                 saveToDisk(key, decoded)
                 if (Math.random() < 0.05) pruneDiskCacheIfNeeded()
+            } else if (decoded.meta.durationMs > 0L) {
+                saveToDisk(key, decoded)
             }
             decoded
         }
@@ -234,10 +242,30 @@ class ThumbnailEngine(private val context: Context) {
     }
 
     private fun setRetrieverSource(retriever: MediaMetadataRetriever, uri: Uri) {
-        if (uri.scheme == "file" && !uri.path.isNullOrEmpty()) {
-            retriever.setDataSource(uri.path)
-        } else {
-            retriever.setDataSource(appContext, uri)
+        val scheme = uri.scheme?.lowercase()
+        when {
+            scheme == "file" && !uri.path.isNullOrEmpty() -> {
+                retriever.setDataSource(uri.path)
+            }
+            scheme == "alist" || scheme == "http" || scheme == "https" -> {
+                val urlStr = uri.toString()
+                val resolved = streamResolver?.invoke(urlStr)
+                if (resolved != null &&
+                    (resolved.url.startsWith("http://", true) || resolved.url.startsWith("https://", true))
+                ) {
+                    retriever.setDataSource(resolved.url, resolved.headers)
+                } else if (scheme == "http" || scheme == "https") {
+                    val headers = authHeaderProvider?.invoke(urlStr)
+                        ?.let { mapOf("Authorization" to it) }
+                        ?: emptyMap()
+                    retriever.setDataSource(urlStr, headers)
+                } else {
+                    throw IllegalStateException("无法解析远程缩略图地址：$urlStr")
+                }
+            }
+            else -> {
+                retriever.setDataSource(appContext, uri)
+            }
         }
     }
 
