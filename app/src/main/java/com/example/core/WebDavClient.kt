@@ -2,6 +2,7 @@ package com.example.core
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -14,7 +15,6 @@ import java.io.StringReader
 import java.net.URI
 import java.net.URLDecoder
 import java.text.SimpleDateFormat
-import java.util.Base64
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
@@ -78,8 +78,7 @@ object WebDavClient {
 
     fun buildBasicAuthHeader(username: String, password: String): String? {
         if (username.isEmpty() && password.isEmpty()) return null
-        val encoded = Base64.getEncoder().encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
-        return "Basic $encoded"
+        return Credentials.basic(username, password, Charsets.UTF_8)
     }
 
     fun defaultDisplayName(url: String): String {
