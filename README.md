@@ -4,6 +4,14 @@
 
 ---
 
+## 界面截图
+
+![添加视频来源界面](public/assets/aistudio/S61224-23332354_com.aistudio.localtv.qxmrkz_ddd889fa.png)
+
+*首页与「添加视频来源」弹窗：支持夸克网盘（TV 扫码登录）、WebDAV / Alist 存储空间、从已添加目录固定子文件夹及系统文件夹选择器（SAF）。*
+
+---
+
 ## 主要功能
 
 - **多视频源管理**
