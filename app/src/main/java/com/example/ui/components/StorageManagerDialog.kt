@@ -78,9 +78,13 @@ fun StorageManagerDialog(
     onDismiss: () -> Unit,
     initialEditingAccount: StorageAccount? = null,
     openAddImmediately: Boolean = false,
+    openQuarkQrImmediately: Boolean = false,
+    onOpenAccountAfterLogin: ((StorageAccount) -> Unit)? = null,
 ) {
     var editingAccount by remember(initialEditingAccount) { mutableStateOf(initialEditingAccount) }
     var showCreateDialog by remember(openAddImmediately) { mutableStateOf(openAddImmediately) }
+    var showQuarkQrDialog by remember(openQuarkQrImmediately) { mutableStateOf(openQuarkQrImmediately) }
+    var rescanQuarkTarget by remember { mutableStateOf<StorageAccount?>(null) }
     var pendingDelete by remember { mutableStateOf<StorageAccount?>(null) }
     var deleteMode by remember { mutableStateOf(false) }
 
@@ -98,6 +102,10 @@ fun StorageManagerDialog(
     BackHandler(enabled = true) {
         when {
             pendingDelete != null -> pendingDelete = null
+            showQuarkQrDialog || rescanQuarkTarget != null -> {
+                showQuarkQrDialog = false
+                rescanQuarkTarget = null
+            }
             showCreateDialog || editingAccount != null -> {
                 showCreateDialog = false
                 editingAccount = null
@@ -149,13 +157,22 @@ fun StorageManagerDialog(
                     Spacer(Modifier.weight(1f))
 
                     StorageTopAction(
-                        icon = Icons.Outlined.Add,
-                        label = "添加",
+                        icon = LocalIcons.Cloud,
+                        label = "夸克扫码",
                         primary = true,
-                        onClick = { showCreateDialog = true },
+                        onClick = {
+                            rescanQuarkTarget = null
+                            showQuarkQrDialog = true
+                        },
                         modifier = Modifier
                             .then(if (accounts.isEmpty()) Modifier.focusRequester(addFocus) else Modifier)
-                            .testTag("storage_add_button"),
+                            .testTag("storage_quark_qr_button"),
+                    )
+                    StorageTopAction(
+                        icon = Icons.Outlined.Add,
+                        label = "添加",
+                        onClick = { showCreateDialog = true },
+                        modifier = Modifier.testTag("storage_add_button"),
                     )
                     if (accounts.isNotEmpty()) {
                         StorageTopAction(
@@ -276,6 +293,26 @@ fun StorageManagerDialog(
         )
     }
 
+    if (showQuarkQrDialog || rescanQuarkTarget != null) {
+        QuarkQrLoginDialog(
+            existingAccount = rescanQuarkTarget,
+            onLoginSuccess = { acc ->
+                val isNew = rescanQuarkTarget == null
+                showQuarkQrDialog = false
+                rescanQuarkTarget = null
+                rowStatuses.remove(acc.id)
+                onSaveAccount(acc)
+                if (isNew && onOpenAccountAfterLogin != null) {
+                    onOpenAccountAfterLogin(acc)
+                }
+            },
+            onDismiss = {
+                showQuarkQrDialog = false
+                rescanQuarkTarget = null
+            },
+        )
+    }
+
     editingAccount?.let { acc ->
         StorageAccountEditDialog(
             initial = acc,
@@ -285,6 +322,12 @@ fun StorageManagerDialog(
                 rowStatuses.remove(updated.id)
                 onSaveAccount(updated)
             },
+            onRescanQuark = if (acc.isQuarkTv) {
+                {
+                    editingAccount = null
+                    rescanQuarkTarget = acc
+                }
+            } else null,
             onDismiss = { editingAccount = null },
         )
     }
@@ -400,6 +443,7 @@ private fun StorageAccountRow(
                             )
                         }
                         val authLabel = when {
+                            account.isQuarkTv -> if (account.refreshToken.isNotBlank()) "已扫码授权" else "需扫码"
                             account.username.isNotBlank() && account.password.isNotBlank() -> "账号+密码"
                             account.password.isNotBlank() -> "已设密码"
                             account.username.isNotBlank() -> "已设账号"
@@ -412,7 +456,12 @@ private fun StorageAccountRow(
                         )
                     }
                     Text(
-                        text = "${account.normalizedServerUrl}${account.normalizedInitialPath}",
+                        text = if (account.isQuarkTv) {
+                            val modeLabel = if (account.quarkLinkMethod == "streaming") "转码流畅" else "原画直链"
+                            "夸克TV 直连 · $modeLabel"
+                        } else {
+                            "${account.normalizedServerUrl}${account.normalizedInitialPath}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -587,14 +636,17 @@ fun StorageAccountEditDialog(
     onTestAccount: suspend (StorageAccount) -> Result<Pair<StorageProtocol, Int>>,
     onSave: (StorageAccount) -> Unit,
     onDismiss: () -> Unit,
+    onRescanQuark: (() -> Unit)? = null,
 ) {
     val isEdit = initial != null
+    val isQuarkEdit = initial?.isQuarkTv == true
     var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
     var serverUrl by remember(initial) { mutableStateOf(initial?.serverUrl ?: "http://") }
     var initialPath by remember(initial) { mutableStateOf(initial?.initialPath ?: "/dav") }
     var username by remember(initial) { mutableStateOf(initial?.username ?: "") }
     var password by remember(initial) { mutableStateOf(initial?.password ?: "") }
     var protocol by remember(initial) { mutableStateOf(initial?.protocol ?: StorageProtocol.AUTO) }
+    var quarkLinkMethod by remember(initial) { mutableStateOf(initial?.quarkLinkMethod?.ifBlank { "download" } ?: "download") }
     var detectedProtocol by remember(initial) { mutableStateOf<StorageProtocol?>(null) }
 
     var testing by remember { mutableStateOf(false) }
@@ -618,12 +670,16 @@ fun StorageAccountEditDialog(
     fun buildCandidate(protoOverride: StorageProtocol = protocol): StorageAccount = StorageAccount(
         id = initial?.id ?: UUID.randomUUID().toString(),
         name = name.trim(),
-        serverUrl = serverUrl.trim(),
-        initialPath = initialPath.trim(),
-        username = username.trim(),
-        password = password,
-        protocol = protoOverride,
+        serverUrl = if (isQuarkEdit) initial?.serverUrl.orEmpty() else serverUrl.trim(),
+        initialPath = if (isQuarkEdit) "" else initialPath.trim(),
+        username = if (isQuarkEdit) "" else username.trim(),
+        password = if (isQuarkEdit) "" else password,
+        protocol = if (isQuarkEdit) StorageProtocol.QUARK_TV else protoOverride,
         addedAt = initial?.addedAt ?: System.currentTimeMillis(),
+        deviceId = initial?.deviceId.orEmpty(),
+        refreshToken = initial?.refreshToken.orEmpty(),
+        queryToken = initial?.queryToken.orEmpty(),
+        quarkLinkMethod = quarkLinkMethod,
     )
 
     Dialog(
@@ -650,131 +706,199 @@ fun StorageAccountEditDialog(
                     color = MaterialTheme.colorScheme.primary,
                 )
 
-                // 协议模式（TV 方向键单选）
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "协议",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(68.dp),
+                if (isQuarkEdit) {
+                    LabeledTvField(
+                        label = "空间名称",
+                        value = name,
+                        placeholder = "例如：夸克网盘 / 我的夸克",
+                        onValueChange = { name = it },
+                        colors = textFieldColors,
+                        fieldModifier = Modifier
+                            .focusRequester(nameFocus)
+                            .testTag("storage_name_input"),
                     )
-                    StorageProtocol.entries.forEach { p ->
-                        val selected = protocol == p
-                        var focused by remember { mutableStateOf(false) }
-                        val shape = RoundedCornerShape(10.dp)
-                        Surface(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .tvFocusable(
-                                    shape = shape,
-                                    focusedScale = 1.04f,
-                                    onFocusStateChange = { focused = it },
-                                    onClick = {
-                                        protocol = p
-                                        detectedProtocol = null
-                                        statusText = null
-                                        if (p == StorageProtocol.ALIST && initialPath == "/dav") {
-                                            initialPath = "/"
-                                        } else if (p == StorageProtocol.WEBDAV && initialPath.isBlank()) {
-                                            initialPath = "/dav"
-                                        }
-                                    },
-                                )
-                                .clip(shape)
-                                .clickable {
-                                    protocol = p
-                                    detectedProtocol = null
-                                    statusText = null
-                                },
-                            shape = shape,
-                            color = when {
-                                focused -> MaterialTheme.colorScheme.primary
-                                selected -> MaterialTheme.colorScheme.primaryContainer
-                                else -> MaterialTheme.colorScheme.surfaceVariant
-                            },
-                        ) {
-                            Text(
-                                text = if (selected) "✓ ${p.label}" else p.label,
-                                style = MaterialTheme.typography.labelLarge,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "播放模式",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(68.dp),
+                        )
+                        listOf("download" to "原画直链", "streaming" to "转码流畅").forEach { (value, label) ->
+                            val selected = quarkLinkMethod == value
+                            var focused by remember { mutableStateOf(false) }
+                            val shape = RoundedCornerShape(10.dp)
+                            Surface(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .tvFocusable(
+                                        shape = shape,
+                                        focusedScale = 1.04f,
+                                        onFocusStateChange = { focused = it },
+                                        onClick = { quarkLinkMethod = value },
+                                    )
+                                    .clip(shape)
+                                    .clickable { quarkLinkMethod = value },
+                                shape = shape,
                                 color = when {
-                                    focused -> MaterialTheme.colorScheme.onPrimary
-                                    selected -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.onBackground
+                                    focused -> MaterialTheme.colorScheme.primary
+                                    selected -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
                                 },
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            ) {
+                                Text(
+                                    text = if (selected) "✓ $label" else label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = when {
+                                        focused -> MaterialTheme.colorScheme.onPrimary
+                                        selected -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onBackground
+                                    },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                )
+                            }
+                        }
+                        if (onRescanQuark != null) {
+                            Spacer(Modifier.weight(1f))
+                            StorageTopAction(
+                                icon = LocalIcons.Cloud,
+                                label = "重新扫码",
+                                onClick = onRescanQuark,
+                                modifier = Modifier.testTag("storage_edit_rescan_quark"),
                             )
                         }
                     }
-                }
+                } else {
+                    // 协议模式（TV 方向键单选）
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "协议",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(68.dp),
+                        )
+                        StorageProtocol.entries.filter { it != StorageProtocol.QUARK_TV }.forEach { p ->
+                            val selected = protocol == p
+                            var focused by remember { mutableStateOf(false) }
+                            val shape = RoundedCornerShape(10.dp)
+                            Surface(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .tvFocusable(
+                                        shape = shape,
+                                        focusedScale = 1.04f,
+                                        onFocusStateChange = { focused = it },
+                                        onClick = {
+                                            protocol = p
+                                            detectedProtocol = null
+                                            statusText = null
+                                            if (p == StorageProtocol.ALIST && initialPath == "/dav") {
+                                                initialPath = "/"
+                                            } else if (p == StorageProtocol.WEBDAV && initialPath.isBlank()) {
+                                                initialPath = "/dav"
+                                            }
+                                        },
+                                    )
+                                    .clip(shape)
+                                    .clickable {
+                                        protocol = p
+                                        detectedProtocol = null
+                                        statusText = null
+                                    },
+                                shape = shape,
+                                color = when {
+                                    focused -> MaterialTheme.colorScheme.primary
+                                    selected -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                },
+                            ) {
+                                Text(
+                                    text = if (selected) "✓ ${p.label}" else p.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = when {
+                                        focused -> MaterialTheme.colorScheme.onPrimary
+                                        selected -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onBackground
+                                    },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                )
+                            }
+                        }
+                    }
 
-                LabeledTvField(
-                    label = "空间名称",
-                    value = name,
-                    placeholder = "例如：家里NAS / 夸克网盘 / q",
-                    onValueChange = { name = it },
-                    colors = textFieldColors,
-                    fieldModifier = Modifier
-                        .focusRequester(nameFocus)
-                        .testTag("storage_name_input"),
-                )
-
-                LabeledTvField(
-                    label = "服务地址",
-                    value = serverUrl,
-                    placeholder = "例如：http://192.168.1.10:5244/",
-                    onValueChange = {
-                        serverUrl = it
-                        detectedProtocol = null
-                        statusText = null
-                    },
-                    colors = textFieldColors,
-                    fieldModifier = Modifier.testTag("storage_server_input"),
-                )
-
-                LabeledTvField(
-                    label = "初始路径",
-                    value = initialPath,
-                    placeholder = "WebDAV 填 /dav 或子目录；Alist 留空或填 /电影",
-                    onValueChange = {
-                        initialPath = it
-                        detectedProtocol = null
-                        statusText = null
-                    },
-                    colors = textFieldColors,
-                    fieldModifier = Modifier.testTag("storage_path_input"),
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it; statusText = null },
-                        singleLine = true,
-                        label = { Text("用户名（可选；Alist 访客留空）") },
+                    LabeledTvField(
+                        label = "空间名称",
+                        value = name,
+                        placeholder = "例如：家里NAS / 夸克网盘 / q",
+                        onValueChange = { name = it },
                         colors = textFieldColors,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("storage_user_input"),
+                        fieldModifier = Modifier
+                            .focusRequester(nameFocus)
+                            .testTag("storage_name_input"),
                     )
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it; statusText = null },
-                        singleLine = true,
-                        label = { Text("密码（可选 / 目录密码）") },
-                        visualTransformation = PasswordVisualTransformation(),
+
+                    LabeledTvField(
+                        label = "服务地址",
+                        value = serverUrl,
+                        placeholder = "例如：http://192.168.1.10:5244/",
+                        onValueChange = {
+                            serverUrl = it
+                            detectedProtocol = null
+                            statusText = null
+                        },
                         colors = textFieldColors,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("storage_pass_input"),
+                        fieldModifier = Modifier.testTag("storage_server_input"),
                     )
+
+                    LabeledTvField(
+                        label = "初始路径",
+                        value = initialPath,
+                        placeholder = "WebDAV 填 /dav 或子目录；Alist 留空或填 /电影",
+                        onValueChange = {
+                            initialPath = it
+                            detectedProtocol = null
+                            statusText = null
+                        },
+                        colors = textFieldColors,
+                        fieldModifier = Modifier.testTag("storage_path_input"),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = username,
+                            onValueChange = { username = it; statusText = null },
+                            singleLine = true,
+                            label = { Text("用户名（可选；Alist 访客留空）") },
+                            colors = textFieldColors,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("storage_user_input"),
+                        )
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it; statusText = null },
+                            singleLine = true,
+                            label = { Text("密码（可选 / 目录密码）") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            colors = textFieldColors,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("storage_pass_input"),
+                        )
+                    }
                 }
 
                 if (statusText != null) {
@@ -795,11 +919,13 @@ fun StorageAccountEditDialog(
                         label = if (testing) "测试中…" else "测试连接",
                         onClick = {
                             if (testing) return@StorageTopAction
-                            val rawUrl = serverUrl.trim()
-                            if (rawUrl.isEmpty() || rawUrl == "http://" || rawUrl == "https://") {
-                                statusOk = false
-                                statusText = "请先填写服务地址"
-                                return@StorageTopAction
+                            if (!isQuarkEdit) {
+                                val rawUrl = serverUrl.trim()
+                                if (rawUrl.isEmpty() || rawUrl == "http://" || rawUrl == "https://") {
+                                    statusOk = false
+                                    statusText = "请先填写服务地址"
+                                    return@StorageTopAction
+                                }
                             }
                             testing = true
                             statusText = null
@@ -826,13 +952,17 @@ fun StorageAccountEditDialog(
                         label = "确定",
                         primary = true,
                         onClick = {
-                            val rawUrl = serverUrl.trim()
-                            if (rawUrl.isEmpty() || rawUrl == "http://" || rawUrl == "https://") {
-                                statusOk = false
-                                statusText = "请先填写服务地址"
-                                return@StorageTopAction
+                            if (!isQuarkEdit) {
+                                val rawUrl = serverUrl.trim()
+                                if (rawUrl.isEmpty() || rawUrl == "http://" || rawUrl == "https://") {
+                                    statusOk = false
+                                    statusText = "请先填写服务地址"
+                                    return@StorageTopAction
+                                }
                             }
-                            val saveProto = if (protocol == StorageProtocol.AUTO && detectedProtocol != null) {
+                            val saveProto = if (isQuarkEdit) {
+                                StorageProtocol.QUARK_TV
+                            } else if (protocol == StorageProtocol.AUTO && detectedProtocol != null) {
                                 detectedProtocol!!
                             } else {
                                 protocol

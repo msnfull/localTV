@@ -30,6 +30,10 @@ class LocalStorageRepository(private val context: Context) {
 
     private val lastDirErrors = ConcurrentHashMap<String, String>()
 
+    init {
+        QuarkTvClient.onTokenRefreshed = ::updateQuarkTokens
+    }
+
     fun getLastDirectoryError(uriString: String?): String? =
         uriString?.let { lastDirErrors[it] }
 
@@ -83,6 +87,10 @@ class LocalStorageRepository(private val context: Context) {
                             password = obj.optString("password", ""),
                             protocol = proto,
                             addedAt = obj.optLong("addedAt", 0L),
+                            deviceId = obj.optString("deviceId", ""),
+                            refreshToken = obj.optString("refreshToken", ""),
+                            queryToken = obj.optString("queryToken", ""),
+                            quarkLinkMethod = obj.optString("quarkLinkMethod", "download").ifBlank { "download" },
                         )
                     )
                 }
@@ -93,21 +101,53 @@ class LocalStorageRepository(private val context: Context) {
     fun getStorageAccount(accountId: String): StorageAccount? =
         loadStorageAccounts().firstOrNull { it.id == accountId }
 
+    fun updateQuarkTokens(accountId: String, refreshToken: String, deviceId: String) {
+        if (accountId.isBlank() || refreshToken.isBlank()) return
+        val current = loadStorageAccounts().toMutableList()
+        val idx = current.indexOfFirst { it.id == accountId }
+        if (idx < 0) return
+        val existing = current[idx]
+        if (existing.refreshToken == refreshToken && existing.deviceId == deviceId) return
+        current[idx] = existing.copy(
+            refreshToken = refreshToken,
+            deviceId = deviceId.ifBlank { existing.deviceId },
+        )
+        persistStorageAccounts(current)
+    }
+
     fun saveStorageAccount(account: StorageAccount): SavedSource {
         val cleanId = account.id.ifBlank { UUID.randomUUID().toString() }
-        val cleanServer = WebDavClient.normalizeUrl(account.serverUrl)
-        val cleanPath = account.normalizedInitialPath
-        val cleanName = account.name.trim().ifEmpty {
-            WebDavClient.defaultDisplayName("$cleanServer$cleanPath")
+        val existing = loadStorageAccounts().firstOrNull { it.id == cleanId }
+        val finalAccount = if (account.protocol == StorageProtocol.QUARK_TV) {
+            val cleanName = account.name.trim().ifEmpty { "夸克网盘" }
+            if (existing?.refreshToken != account.refreshToken) {
+                QuarkTvClient.clearToken(cleanId)
+            }
+            account.copy(
+                id = cleanId,
+                name = cleanName,
+                serverUrl = QuarkTvClient.API_BASE,
+                initialPath = "",
+                deviceId = account.deviceId.ifBlank { existing?.deviceId.orEmpty() },
+                refreshToken = account.refreshToken.ifBlank { existing?.refreshToken.orEmpty() },
+                queryToken = account.queryToken.ifBlank { existing?.queryToken.orEmpty() },
+                quarkLinkMethod = account.quarkLinkMethod.ifBlank { "download" },
+            )
+        } else {
+            val cleanServer = WebDavClient.normalizeUrl(account.serverUrl)
+            val cleanPath = account.normalizedInitialPath
+            val cleanName = account.name.trim().ifEmpty {
+                WebDavClient.defaultDisplayName("$cleanServer$cleanPath")
+            }
+            AlistClient.clearToken(cleanId)
+            account.copy(
+                id = cleanId,
+                name = cleanName,
+                serverUrl = cleanServer,
+                initialPath = cleanPath,
+                username = account.username.trim(),
+            )
         }
-        val finalAccount = account.copy(
-            id = cleanId,
-            name = cleanName,
-            serverUrl = cleanServer,
-            initialPath = cleanPath,
-            username = account.username.trim(),
-        )
-        AlistClient.clearToken(cleanId)
 
         val current = loadStorageAccounts().toMutableList()
         val existingIdx = current.indexOfFirst { it.id == cleanId }
@@ -116,7 +156,7 @@ class LocalStorageRepository(private val context: Context) {
         persistStorageAccounts(current)
 
         val rootUri = finalAccount.rootUriString
-        if (finalAccount.protocol != StorageProtocol.ALIST) {
+        if (finalAccount.protocol != StorageProtocol.ALIST && finalAccount.protocol != StorageProtocol.QUARK_TV) {
             val creds = JSONObject()
                 .put("user", finalAccount.username)
                 .put("pass", finalAccount.password)
@@ -128,7 +168,7 @@ class LocalStorageRepository(private val context: Context) {
         }.toMutableList()
         val source = SavedSource(
             uriString = rootUri,
-            displayName = cleanName,
+            displayName = finalAccount.name,
             isSafTree = false,
             addedAt = finalAccount.addedAt,
             accountId = cleanId,
@@ -143,12 +183,14 @@ class LocalStorageRepository(private val context: Context) {
         val remaining = loadStorageAccounts().filterNot { it.id == accountId }
         persistStorageAccounts(remaining)
         AlistClient.clearToken(accountId)
+        QuarkTvClient.clearToken(accountId)
 
         val targetRoot = target?.rootUriString
         val sources = loadSavedSources().filterNot { src ->
             src.accountId == accountId ||
                 (targetRoot != null && (src.uriString == targetRoot || src.uriString.startsWith("$targetRoot/"))) ||
-                src.uriString.startsWith("alist://$accountId")
+                src.uriString.startsWith("alist://$accountId") ||
+                src.uriString.startsWith("quark://$accountId")
         }
         persistSources(sources)
         if (targetRoot != null) {
@@ -163,6 +205,10 @@ class LocalStorageRepository(private val context: Context) {
      * - 返回 (实际识别协议, 根目录条目数)
      */
     suspend fun testStorageAccount(account: StorageAccount): Result<Pair<StorageProtocol, Int>> {
+        if (account.protocol == StorageProtocol.QUARK_TV) {
+            return QuarkTvClient.testConnection(account)
+                .map { StorageProtocol.QUARK_TV to it }
+        }
         val clean = account.copy(
             serverUrl = WebDavClient.normalizeUrl(account.serverUrl),
             initialPath = account.normalizedInitialPath,
@@ -171,6 +217,10 @@ class LocalStorageRepository(private val context: Context) {
             return Result.failure(IllegalArgumentException("请输入服务地址（例如 http://192.168.1.10:5244/）"))
         }
         return when (clean.protocol) {
+            StorageProtocol.QUARK_TV -> {
+                QuarkTvClient.testConnection(account)
+                    .map { StorageProtocol.QUARK_TV to it }
+            }
             StorageProtocol.WEBDAV -> {
                 val url = "${clean.serverUrl}${clean.initialPath}"
                 WebDavClient.testConnection(url, clean.username, clean.password)
@@ -259,6 +309,10 @@ class LocalStorageRepository(private val context: Context) {
                     .put("password", acc.password)
                     .put("protocol", acc.protocol.name)
                     .put("addedAt", acc.addedAt)
+                    .put("deviceId", acc.deviceId)
+                    .put("refreshToken", acc.refreshToken)
+                    .put("queryToken", acc.queryToken)
+                    .put("quarkLinkMethod", acc.quarkLinkMethod)
             )
         }
         storageAccountsPrefs.edit().putString("accounts_json", arr.toString()).apply()
@@ -314,7 +368,9 @@ class LocalStorageRepository(private val context: Context) {
         } else {
             uriString
         }
-        val resolvedAccountId = accountId ?: AlistClient.parseAlistUri(cleanUri)?.first
+        val resolvedAccountId = accountId
+            ?: QuarkTvClient.parseQuarkUri(cleanUri)?.first
+            ?: AlistClient.parseAlistUri(cleanUri)?.first
         val current = loadSavedSources().filterNot { it.uriString == cleanUri }.toMutableList()
         val added = SavedSource(
             uriString = cleanUri,
@@ -368,6 +424,12 @@ class LocalStorageRepository(private val context: Context) {
     /** 同步解析可播放直链（供 ThumbnailEngine 后台线程调用，自动处理 Alist raw_url 与 302 跨域鉴权剥离） */
     fun resolvePlayableStreamBlocking(uriString: String): ResolvedStream {
         return when {
+            uriString.startsWith("quark://", ignoreCase = true) -> {
+                val (accountId, fid) = QuarkTvClient.parseQuarkUri(uriString)
+                    ?: return ResolvedStream(uriString)
+                val account = getStorageAccount(accountId) ?: return ResolvedStream(uriString)
+                QuarkTvClient.resolveStreamBlocking(account, fid) ?: ResolvedStream(uriString)
+            }
             uriString.startsWith("alist://", ignoreCase = true) -> {
                 val (accountId, filePath) = AlistClient.parseAlistUri(uriString)
                     ?: return ResolvedStream(uriString)
@@ -459,6 +521,9 @@ class LocalStorageRepository(private val context: Context) {
     suspend fun listDirectory(uriString: String, sortMode: SortMode): List<MediaEntry> = withContext(Dispatchers.IO) {
         lastDirErrors.remove(uriString)
         val rawEntries = when {
+            uriString.startsWith("quark://", true) -> {
+                listQuarkDirectory(uriString)
+            }
             uriString.startsWith("alist://", true) -> {
                 listAlistDirectory(uriString)
             }
@@ -475,6 +540,58 @@ class LocalStorageRepository(private val context: Context) {
             }
         }
         sortEntries(rawEntries, sortMode)
+    }
+
+    private suspend fun listQuarkDirectory(uriString: String): List<MediaEntry> {
+        val (accountId, fid) = QuarkTvClient.parseQuarkUri(uriString) ?: run {
+            lastDirErrors[uriString] = "无效的夸克TV 地址"
+            return emptyList()
+        }
+        val account = getStorageAccount(accountId) ?: run {
+            lastDirErrors[uriString] = "夸克TV 账号已删除，请在「存储空间」中重新扫码"
+            return emptyList()
+        }
+        val res = QuarkTvClient.listDirectory(account, fid)
+        val items = res.getOrElse { err ->
+            lastDirErrors[uriString] = err.message ?: "夸克TV 目录读取失败"
+            return emptyList()
+        }
+        val subs = items
+            .filter { !it.isDirectory && isSubtitleName(it.name) }
+            .map { child ->
+                SubtitleEntry(
+                    key = child.uriString,
+                    name = child.name,
+                    uriString = child.uriString,
+                    extension = extensionOf(child.name),
+                )
+            }
+        return items.mapNotNull { child ->
+            when {
+                child.isDirectory -> MediaEntry(
+                    key = child.uriString,
+                    name = child.name,
+                    uriString = child.uriString,
+                    isDirectory = true,
+                    lastModified = child.lastModified,
+                )
+                isVideoName(child.name) -> {
+                    val (matchedList, hasMatch) = matchSubtitles(child.name, subs) { it.name }
+                    MediaEntry(
+                        key = child.uriString,
+                        name = child.name,
+                        uriString = child.uriString,
+                        isDirectory = false,
+                        sizeBytes = child.sizeBytes,
+                        lastModified = child.lastModified,
+                        extension = extensionOf(child.name).uppercase(),
+                        subtitleUris = matchedList,
+                        matchedSubtitleKey = if (hasMatch) matchedList.firstOrNull()?.key else null,
+                    )
+                }
+                else -> null
+            }
+        }
     }
 
     private suspend fun listAlistDirectory(uriString: String): List<MediaEntry> {
@@ -595,6 +712,7 @@ class LocalStorageRepository(private val context: Context) {
 
         val summary = when {
             dirs.isEmpty() && videos.isEmpty() -> when {
+                source.isQuark -> "夸克TV"
                 source.isAlist -> "Alist"
                 source.isWebDav -> "WebDAV"
                 source.isSafTree -> "空目录"
@@ -838,7 +956,7 @@ class LocalStorageRepository(private val context: Context) {
     }
 
     suspend fun readSubtitleBytes(sub: SubtitleEntry): ByteArray? = withContext(Dispatchers.IO) {
-        if (sub.uriString.startsWith("alist://", true)) {
+        if (sub.uriString.startsWith("quark://", true) || sub.uriString.startsWith("alist://", true)) {
             val stream = resolvePlayableStreamBlocking(sub.uriString)
             if (!stream.url.startsWith("http://", true) && !stream.url.startsWith("https://", true)) {
                 return@withContext null

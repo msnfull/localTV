@@ -148,6 +148,7 @@ fun BrowserScreen(
     var showSubfolderPicker by remember { mutableStateOf(false) }
     var showStorageManager by remember { mutableStateOf(false) }
     var storageOpenAddImmediately by remember { mutableStateOf(false) }
+    var storageOpenQuarkQrImmediately by remember { mutableStateOf(false) }
     var storageEditAccount by remember { mutableStateOf<StorageAccount?>(null) }
     val allRootSources = remember(state.savedSources, state.appSources) {
         state.savedSources + state.appSources
@@ -428,6 +429,7 @@ fun BrowserScreen(
             TvActionDialog(
                 title = src.displayName,
                 subtitle = when {
+                    src.isQuark -> "夸克网盘 TV 存储管理"
                     src.isAlist -> "Alist / OpenList 存储管理"
                     src.isWebDav -> "WebDAV 挂载管理"
                     else -> "文件夹管理"
@@ -514,10 +516,18 @@ fun BrowserScreen(
     if (showAddSourceMenu) {
         TvAddFolderDialog(
             hasExistingSources = allRootSources.isNotEmpty(),
+            onSelectQuarkQr = {
+                showAddSourceMenu = false
+                storageEditAccount = null
+                storageOpenAddImmediately = false
+                storageOpenQuarkQrImmediately = true
+                showStorageManager = true
+            },
             onSelectWebDav = {
                 showAddSourceMenu = false
                 storageEditAccount = null
                 storageOpenAddImmediately = state.storageAccounts.isEmpty()
+                storageOpenQuarkQrImmediately = false
                 showStorageManager = true
             },
             onSelectSubfolderPicker = {
@@ -553,6 +563,7 @@ fun BrowserScreen(
                 showStorageManager = false
                 storageEditAccount = null
                 storageOpenAddImmediately = false
+                storageOpenQuarkQrImmediately = false
                 onOpenStorageAccount(acc)
             },
             onSaveAccount = onSaveStorageAccount,
@@ -562,9 +573,18 @@ fun BrowserScreen(
                 showStorageManager = false
                 storageEditAccount = null
                 storageOpenAddImmediately = false
+                storageOpenQuarkQrImmediately = false
             },
             initialEditingAccount = storageEditAccount,
             openAddImmediately = storageOpenAddImmediately,
+            openQuarkQrImmediately = storageOpenQuarkQrImmediately,
+            onOpenAccountAfterLogin = { acc ->
+                showStorageManager = false
+                storageEditAccount = null
+                storageOpenAddImmediately = false
+                storageOpenQuarkQrImmediately = false
+                onOpenStorageAccount(acc)
+            },
         )
     }
 }

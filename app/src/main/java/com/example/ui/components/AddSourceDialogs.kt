@@ -74,6 +74,7 @@ fun TvAddFolderDialog(
     onSelectSubfolderPicker: () -> Unit,
     onSelectSystemSaf: () -> Unit,
     onDismiss: () -> Unit,
+    onSelectQuarkQr: (() -> Unit)? = null,
 ) {
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -108,13 +109,25 @@ fun TvAddFolderDialog(
                 )
                 Spacer(Modifier.height(2.dp))
 
+                if (onSelectQuarkQr != null) {
+                    AddOptionCard(
+                        icon = LocalIcons.Cloud,
+                        title = "夸克网盘（TV 扫码登录）",
+                        subtitle = "手机夸克 App 扫电视二维码直连观看（参考 OpenList 夸克TV 方案，免部署服务器）",
+                        onClick = onSelectQuarkQr,
+                        modifier = Modifier
+                            .focusRequester(firstFocus)
+                            .testTag("add_option_quark_qr"),
+                    )
+                }
+
                 AddOptionCard(
                     icon = LocalIcons.Cloud,
                     title = "存储空间（WebDAV / Alist）",
                     subtitle = "借鉴 TVBox 多账号管理：支持添加、编辑、删除、测试连接与自动识别 Alist / WebDAV",
                     onClick = onSelectWebDav,
                     modifier = Modifier
-                        .focusRequester(firstFocus)
+                        .then(if (onSelectQuarkQr == null) Modifier.focusRequester(firstFocus) else Modifier)
                         .testTag("add_option_webdav"),
                 )
 

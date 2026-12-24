@@ -247,7 +247,7 @@ class ThumbnailEngine(private val context: Context) {
             scheme == "file" && !uri.path.isNullOrEmpty() -> {
                 retriever.setDataSource(uri.path)
             }
-            scheme == "alist" || scheme == "http" || scheme == "https" -> {
+            scheme == "quark" || scheme == "alist" || scheme == "http" || scheme == "https" -> {
                 val urlStr = uri.toString()
                 val resolved = streamResolver?.invoke(urlStr)
                 if (resolved != null &&

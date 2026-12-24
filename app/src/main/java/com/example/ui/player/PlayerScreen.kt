@@ -286,7 +286,8 @@ fun PlayerScreen(
         resolveStreamJob?.cancel()
         val isRemote = entry.uriString.startsWith("http://", ignoreCase = true) ||
             entry.uriString.startsWith("https://", ignoreCase = true) ||
-            entry.uriString.startsWith("alist://", ignoreCase = true)
+            entry.uriString.startsWith("alist://", ignoreCase = true) ||
+            entry.uriString.startsWith("quark://", ignoreCase = true)
         if (isRemote) {
             resolveStreamJob = scope.launch {
                 val resolved = repository.resolvePlayableStream(entry.uriString)

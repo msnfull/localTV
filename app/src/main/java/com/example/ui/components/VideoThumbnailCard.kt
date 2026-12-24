@@ -554,6 +554,7 @@ fun SourceCard(
     FolderGridCard(
         name = source.displayName,
         subtitle = when {
+            source.isQuark -> "夸克网盘 TV 直连"
             source.isAlist -> "Alist / OpenList 存储"
             source.isWebDav -> "远程 WebDAV 目录"
             source.isSafTree -> "已授权本地/U盘目录"
@@ -685,6 +686,7 @@ fun FolderThumbnailCard(
                         )
                         Text(
                             text = when {
+                                source.isQuark -> "夸克TV"
                                 source.isAlist -> "Alist"
                                 source.isWebDav -> "WebDAV"
                                 source.isSafTree -> "文件夹"
@@ -722,6 +724,7 @@ fun FolderThumbnailCard(
                 Text(
                     text = when {
                         focused -> "确认打开 · 菜单/长按管理"
+                        source.isQuark -> "夸克网盘 TV 直连"
                         source.isAlist -> "Alist / OpenList 存储"
                         source.isWebDav -> "远程 WebDAV 目录"
                         source.isSafTree -> "本地/U盘授权目录"

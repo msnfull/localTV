@@ -354,7 +354,8 @@ fun extractUriPath(uriString: String?): String? {
     val docMarker = "/document/"
     val treeMarker = "/tree/"
     val rawPath = when {
-        decoded.startsWith("alist://", ignoreCase = true) -> {
+        decoded.startsWith("quark://", ignoreCase = true) ||
+            decoded.startsWith("alist://", ignoreCase = true) -> {
             val noQuery = decoded.substringBefore('?')
             val schemeEnd = noQuery.indexOf("://") + 3
             val pathStart = noQuery.indexOf('/', startIndex = schemeEnd)
@@ -387,6 +388,13 @@ fun extractUriPath(uriString: String?): String? {
 fun isUriUnderSource(targetUriString: String?, source: SavedSource): Boolean {
     if (targetUriString.isNullOrBlank()) return false
     if (targetUriString == source.uriString) return true
+    if (source.isQuark && targetUriString.startsWith("quark://", ignoreCase = true)) {
+        val srcId = source.accountId ?: source.uriString.removePrefix("quark://").substringBefore('/')
+        val tgtId = targetUriString.removePrefix("quark://").substringBefore('/')
+        if (srcId.isNotBlank() && srcId.equals(tgtId, ignoreCase = true) && source.uriString.endsWith("/0")) {
+            return true
+        }
+    }
     val targetPath = extractUriPath(targetUriString) ?: return false
     val rootPath = extractUriPath(source.uriString) ?: return false
     return targetPath == rootPath || targetPath.startsWith("$rootPath/")
@@ -407,6 +415,23 @@ fun resolveFolderDisplayPath(
 
     // 精确匹配根目录
     sources.firstOrNull { it.uriString == candidate }?.let { return it.displayName }
+
+    // 夸克TV 目录 URI 形如 quark://<id>/<fid>/<encodedFolderName>
+    if (candidate.startsWith("quark://", ignoreCase = true)) {
+        val rest = candidate.substring("quark://".length).substringBefore('?')
+        val parts = rest.split('/').filter { it.isNotBlank() }
+        val accountId = parts.getOrNull(0)
+        val rootSrc = sources.firstOrNull { src ->
+            src.isQuark && (src.accountId == accountId || src.uriString.startsWith("quark://$accountId/", true))
+        }
+        val folderName = parts.getOrNull(2)?.let { decodeUriSafe(it.replace("+", "%2B")) }
+        return when {
+            rootSrc != null && !folderName.isNullOrBlank() -> "${rootSrc.displayName} / $folderName"
+            rootSrc != null -> rootSrc.displayName
+            !folderName.isNullOrBlank() -> folderName
+            else -> "夸克网盘"
+        }
+    }
 
     val candidatePath = extractUriPath(candidate)
     if (candidatePath != null) {

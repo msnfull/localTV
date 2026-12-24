@@ -184,13 +184,11 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         repository.testStorageAccount(account)
 
     fun saveStorageAccount(account: StorageAccount, openAfterSave: Boolean = false) {
-        viewModelScope.launch {
-            val isUpdate = _uiState.value.storageAccounts.any { it.id == account.id }
-            val source = repository.saveStorageAccount(account)
-            refreshHome()
-            showToast(if (isUpdate) "已保存账号修改：${source.displayName}" else "已添加存储空间：${source.displayName}")
-            if (openAfterSave) openRootSource(source)
-        }
+        val isUpdate = _uiState.value.storageAccounts.any { it.id == account.id }
+        val source = repository.saveStorageAccount(account)
+        refreshHome()
+        showToast(if (isUpdate) "已保存账号修改：${source.displayName}" else "已添加存储空间：${source.displayName}")
+        if (openAfterSave) openRootSource(source)
     }
 
     fun deleteStorageAccount(account: StorageAccount) {
@@ -198,7 +196,9 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         val state = _uiState.value
         val firstCrumb = state.breadcrumbs.firstOrNull()?.uriString
         val resetToRoot = firstCrumb != null &&
-            (firstCrumb == account.rootUriString || firstCrumb.startsWith("alist://${account.id}"))
+            (firstCrumb == account.rootUriString ||
+                firstCrumb.startsWith("alist://${account.id}") ||
+                firstCrumb.startsWith("quark://${account.id}"))
         refreshHome()
         if (resetToRoot) {
             _uiState.update {

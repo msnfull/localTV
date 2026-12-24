@@ -2,6 +2,7 @@ package com.example
 
 import com.example.core.AlistClient
 import com.example.core.PlaybackProgress
+import com.example.core.QuarkTvClient
 import com.example.core.SavedSource
 import com.example.core.StorageAccount
 import com.example.core.StorageProtocol
@@ -14,6 +15,7 @@ import com.example.core.formatFileSize
 import com.example.core.formatSeekDelta
 import com.example.core.formatTime
 import com.example.core.frameScore
+import com.example.core.isUriUnderSource
 import com.example.core.matchSubtitles
 import com.example.core.naturalOrder
 import com.example.core.parseSubtitles
@@ -348,5 +350,45 @@ class LocalTvLogicTest {
                 listOf(alistRoot),
             ),
         )
+    }
+
+    @Test
+    fun `quark tv sign uri helpers and folder resolution work`() {
+        val sign = QuarkTvClient.generateReqSign(
+            method = "GET",
+            pathname = "/file",
+            deviceId = "dev123",
+            timestampMs = 1700000000000L,
+            signKey = "testkey",
+        )
+        assertEquals("1700000000000", sign.timestamp)
+        assertEquals("dev123", sign.deviceId)
+        assertEquals(QuarkTvClient.md5Hex("dev1231700000000000"), sign.reqId)
+        assertEquals(QuarkTvClient.sha256Hex("GET&/file&1700000000000&testkey"), sign.xPanToken)
+
+        val autoDev = QuarkTvClient.generateReqSign("GET", "/oauth/authorize", "", 1700000000000L)
+        assertEquals(QuarkTvClient.md5Hex("1700000000000"), autoDev.deviceId)
+
+        val acc = StorageAccount(
+            id = "q1",
+            name = "夸克网盘",
+            serverUrl = QuarkTvClient.API_BASE,
+            protocol = StorageProtocol.QUARK_TV,
+            deviceId = "dev123",
+            refreshToken = "rt_abc",
+        )
+        assertEquals("quark://q1/0", acc.rootUriString)
+        assertEquals("quark://q1/0", QuarkTvClient.buildQuarkUri("q1", "0"))
+        val folderUri = QuarkTvClient.buildQuarkUri("q1", "fid99", "BBC 字母+4K")
+        assertEquals("quark://q1/fid99/BBC%20%E5%AD%97%E6%AF%8D%2B4K", folderUri)
+        assertEquals("q1" to "fid99", QuarkTvClient.parseQuarkUri(folderUri))
+        assertEquals("BBC 字母+4K", QuarkTvClient.displayNameFromQuarkUri(folderUri))
+
+        val qRoot = SavedSource("quark://q1/0", "我的夸克", isSafTree = false, accountId = "q1")
+        assertTrue(qRoot.isQuark)
+        assertTrue(qRoot.isWebDav)
+        assertTrue(isUriUnderSource(folderUri, qRoot))
+        assertEquals("我的夸克", resolveFolderDisplayPath("quark://q1/0", listOf(qRoot)))
+        assertEquals("我的夸克 / BBC 字母+4K", resolveFolderDisplayPath(folderUri, listOf(qRoot)))
     }
 }
