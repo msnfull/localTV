@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,10 +66,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.LocalStorageRepository
 import com.example.core.MediaEntry
@@ -98,8 +102,17 @@ import com.example.ui.components.VideoListRow
 import com.example.ui.components.rememberVideoThumbnail
 import com.example.ui.components.tvFocusable
 import com.example.ui.components.videoMenuActions
-import com.example.ui.theme.CinemaBackground
+import com.example.ui.theme.AerialAmbientBackground
+import com.example.ui.theme.GlassRimCyan
+import com.example.ui.theme.IcePrimary
 import com.example.ui.theme.WatchedGreen
+import com.example.ui.theme.liquidGlassPill
+import com.example.ui.theme.liquidGlassShelf
+import com.example.ui.theme.liquidGlassSurface
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 纯 Android TV 遥控器优化浏览器：
@@ -169,21 +182,39 @@ fun BrowserScreen(
         else onNavigateUp()
     }
 
+    val useBlurredBackdrop = !state.isAtRoot ||
+        state.showSettings ||
+        showStorageManager ||
+        showAddSourceMenu ||
+        showSubfolderPicker ||
+        state.contextDialogTarget != null ||
+        state.keyframePreviewEntry != null ||
+        state.showSortDialog
+
+    AerialAmbientBackground(useBlurredLayer = useBlurredBackdrop) {
     Scaffold(
-        containerColor = CinemaBackground,
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(listOf(Color(0xFF141A24), CinemaBackground))
-                    )
                     .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(22.dp),
+                            topTint = Color(0x34F0F8FF),
+                            midTint = Color(0x7A0C1B30),
+                            bottomTint = Color(0x96071324),
+                            edgeWidth = 1.dp,
+                            edgeBrightAlpha = 0.44f,
+                            edgeMidAlpha = 0.16f,
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -197,16 +228,20 @@ fun BrowserScreen(
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.38f),
+                                    shape = RoundedCornerShape(10.dp),
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_localtv_glass_fg),
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }
@@ -219,30 +254,34 @@ fun BrowserScreen(
                         Text(
                             text = if (state.isAtRoot) stringResource(R.string.app_name)
                             else state.breadcrumbs.joinToString(" / ") { it.label },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.2.sp,
+                            ),
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (state.isAtRoot) {
                             Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                                shape = RoundedCornerShape(6.dp),
+                                color = Color.White.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(999.dp),
                             ) {
                                 Text(
                                     text = state.settings.thumbMode.label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = IcePrimary,
                                     maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 )
                             }
                             Icon(
                                 imageVector = LocalIcons.Shield,
                                 contentDescription = null,
                                 tint = WatchedGreen,
-                                modifier = Modifier.size(12.dp),
+                                modifier = Modifier.size(14.dp),
                             )
+                            TvCornerClock(modifier = Modifier.padding(start = 6.dp))
                         } else {
                             Text(
                                 text = "${state.folderCount} 目录 · ${state.videoCount} 视频",
@@ -388,6 +427,7 @@ fun BrowserScreen(
                 )
             }
         }
+    }
     }
 
     // TV 菜单键：排序弹窗
@@ -597,6 +637,47 @@ fun BrowserScreen(
 }
 
 @Composable
+private fun TvCornerClock(modifier: Modifier = Modifier) {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val timeText = remember(nowMs / 60_000L) {
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs))
+    }
+    val dateText = remember(nowMs / 3_600_000L) {
+        SimpleDateFormat("M月d日 E", Locale.getDefault()).format(Date(nowMs))
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = timeText,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.5.sp,
+            ),
+            color = Color.White.copy(alpha = 0.94f),
+            maxLines = 1,
+        )
+        Text(
+            text = dateText,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.62f),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun TvHeaderChip(
     icon: ImageVector,
     label: String,
@@ -605,33 +686,33 @@ private fun TvHeaderChip(
     primary: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(9.dp)
-    val bgColor = when {
-        focused && primary -> Color(0xFFFFCA6B)
-        focused -> MaterialTheme.colorScheme.primary
-        primary -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.surfaceVariant
+    val shape = RoundedCornerShape(999.dp)
+    val fgColor = when {
+        focused -> Color(0xFF041423)
+        primary -> Color(0xFFEAF7FF)
+        else -> MaterialTheme.colorScheme.onBackground
     }
-    val fgColor = if (focused || primary) MaterialTheme.colorScheme.onPrimary
-    else MaterialTheme.colorScheme.onBackground
 
-    Surface(
+    Box(
         modifier = modifier
             .tvFocusable(
                 shape = shape,
                 focusedScale = 1.05f,
+                borderWidth = 1.8.dp,
                 onFocusStateChange = { focused = it },
                 onClick = onClick,
             )
-            .clip(shape)
+            .liquidGlassPill(
+                shape = shape,
+                focused = focused,
+                highlighted = primary,
+            )
             .clickable(onClick = onClick),
-        shape = shape,
-        color = bgColor,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(
                 imageVector = icon,
@@ -641,7 +722,7 @@ private fun TvHeaderChip(
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                 color = fgColor,
                 maxLines = 1,
             )
@@ -684,31 +765,36 @@ private fun HomeContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        // 顶部单行「继续观看」：不限数量，支持遥控器左右键/滑动浏览全部续播记录
+        // 顶部单行「继续观看」液态玻璃货架：不限数量，支持遥控器左右键/滑动浏览全部续播记录
         if (state.continueWatching.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassShelf(shape = RoundedCornerShape(24.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp),
+                            .padding(bottom = 10.dp, start = 2.dp, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.continue_watching),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(6.dp),
+                            color = Color.White.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(999.dp),
                         ) {
                             Text(
                                 text = if (state.settings.continueWatchingPerFolderOnly) "每文件夹最后播放" else "全部最近视频",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                color = IcePrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
                         Spacer(Modifier.weight(1f))
@@ -782,32 +868,32 @@ private fun HomeContent(
         if (allSources.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.Transparent,
                     modifier = Modifier
                         .fillMaxWidth()
                         .tvFocusable(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(22.dp),
                             focusedScale = 1.02f,
                             onClick = onAddFolder,
                         )
-                        .clip(RoundedCornerShape(14.dp))
+                        .liquidGlassShelf(shape = RoundedCornerShape(22.dp))
                         .clickable(onClick = onAddFolder)
                         .then(if (state.continueWatching.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 28.dp),
+                            .padding(vertical = 32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(
                             imageVector = LocalIcons.FolderOpen,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                            modifier = Modifier.size(40.dp),
+                            tint = IcePrimary.copy(alpha = 0.85f),
+                            modifier = Modifier.size(44.dp),
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         Text(
                             text = "尚未添加视频文件夹，按确认键添加",
                             style = MaterialTheme.typography.titleMedium,
@@ -879,7 +965,7 @@ private fun ContinueWatchingCard(
         snapshotVersion = snapshotVersion,
     )
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(16.dp)
 
     Surface(
         modifier = modifier
@@ -890,19 +976,26 @@ private fun ContinueWatchingCard(
                 onClick = onClick,
                 onMenuOrLongPress = onMenuAction,
             )
-            .clip(shape)
+            .liquidGlassSurface(
+                shape = shape,
+                topTint = if (focused) Color(0x42F0FAFF) else Color(0x28E2F2FF),
+                midTint = if (focused) Color(0xB8142C4A) else Color(0x8A0D1B30),
+                bottomTint = if (focused) Color(0xD40B1B30) else Color(0xA8071222),
+                edgeWidth = 0.9.dp,
+                edgeBrightAlpha = if (focused) 0.56f else 0.30f,
+                edgeMidAlpha = 0.14f,
+            )
             .clickable(onClick = onClick)
             .testTag("continue_watching_card"),
         shape = shape,
-        color = if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
-        tonalElevation = if (focused) 6.dp else 2.dp,
+        color = Color.Transparent,
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(Color(0x550A1628)),
             ) {
                 if (thumb?.bitmap != null) {
                     Image(
@@ -916,7 +1009,7 @@ private fun ContinueWatchingCard(
                         Icon(
                             imageVector = LocalIcons.Movie,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                             modifier = Modifier.size(34.dp),
                         )
                     }
@@ -933,15 +1026,16 @@ private fun ContinueWatchingCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color(0xA6000000)),
+                        .background(Color(0x78071424))
+                        .border(1.2.dp, Color.White.copy(alpha = if (focused) 0.85f else 0.45f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (focused) IcePrimary else Color.White,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -950,7 +1044,7 @@ private fun ContinueWatchingCard(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(6.dp),
-                    contentColor = MaterialTheme.colorScheme.primary,
+                    contentColor = IcePrimary,
                 )
                 Box(
                     modifier = Modifier
@@ -963,15 +1057,17 @@ private fun ContinueWatchingCard(
                         modifier = Modifier
                             .fillMaxWidth(progress.percent.coerceIn(1, 100) / 100f)
                             .height(3.5.dp)
-                            .background(MaterialTheme.colorScheme.primary)
+                            .background(
+                                Brush.horizontalGradient(listOf(IcePrimary, GlassRimCyan))
+                            )
                     )
                 }
             }
-            Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                 Text(
                     text = progress.title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                    color = if (focused) IcePrimary else MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

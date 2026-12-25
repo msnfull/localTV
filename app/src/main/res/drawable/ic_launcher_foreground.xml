@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_localtv_fg"
+        android:drawable="@drawable/ic_localtv_glass_fg"
         android:gravity="center" />
 </layer-list>

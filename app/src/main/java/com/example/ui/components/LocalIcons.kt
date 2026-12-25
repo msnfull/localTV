@@ -3,377 +3,464 @@ package com.example.ui.components
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /**
- * 极轻量内置矢量图标集，替代体积达 ~35MB dex 的 material-icons-extended，大幅瘦身 APK。
+ * Aerial TV / tvOS 风格极简圆润矢量图标集：
+ * - 采用 SF Symbols 式的圆端线条（1.85dp 描边 + Round Cap/Join）与精致实心几何
+ * - 替代体积庞大的 material-icons-extended，保持 APK 轻巧
  */
 object LocalIcons {
 
     val Shield: ImageVector by lazy {
-        simpleVector("Shield") {
-            moveTo(12f, 2f); lineTo(4f, 5f); verticalLineTo(11.09f)
-            curveTo(4f, 16.14f, 7.41f, 20.85f, 12f, 22f)
-            curveTo(16.59f, 20.85f, 20f, 16.14f, 20f, 11.09f)
-            verticalLineTo(5f); close()
-            moveTo(18f, 11.09f)
-            curveTo(18f, 15.09f, 15.45f, 18.79f, 12f, 19.92f)
-            curveTo(8.55f, 18.79f, 6f, 15.1f, 6f, 11.09f)
-            verticalLineTo(6.39f); lineTo(12f, 4.14f); lineTo(18f, 6.39f); close()
-            moveTo(10.6f, 15.5f); lineTo(7.4f, 12.3f); lineTo(8.8f, 10.9f)
-            lineTo(10.6f, 12.7f); lineTo(15.2f, 8.1f); lineTo(16.6f, 9.5f); close()
+        strokeVector("Shield") {
+            moveTo(12f, 3f)
+            lineTo(5f, 5.8f)
+            verticalLineTo(11.4f)
+            curveTo(5f, 15.9f, 8.0f, 19.6f, 12f, 21f)
+            curveTo(16.0f, 19.6f, 19f, 15.9f, 19f, 11.4f)
+            verticalLineTo(5.8f)
+            close()
+            moveTo(9.2f, 12.1f)
+            lineTo(11.1f, 14f)
+            lineTo(15f, 9.8f)
         }
     }
 
     val Folder: ImageVector by lazy {
-        simpleVector("Folder") {
-            moveTo(10f, 4f); lineTo(4f, 4f)
-            curveTo(2.9f, 4f, 2f, 4.9f, 2f, 6f)
-            verticalLineTo(18f)
-            curveTo(2f, 19.1f, 2.9f, 20f, 4f, 20f)
-            horizontalLineTo(20f)
-            curveTo(21.1f, 20f, 22f, 19.1f, 22f, 18f)
-            verticalLineTo(8f)
-            curveTo(22f, 6.9f, 21.1f, 6f, 20f, 6f)
-            horizontalLineTo(12f); close()
-            moveTo(4f, 6f); lineTo(9.17f, 6f); lineTo(11.17f, 8f); horizontalLineTo(20f)
-            verticalLineTo(18f); horizontalLineTo(4f); close()
+        strokeVector("Folder") {
+            moveTo(3.5f, 7f)
+            curveTo(3.5f, 5.6f, 4.6f, 4.5f, 6f, 4.5f)
+            horizontalLineTo(9.6f)
+            lineTo(11.8f, 7f)
+            horizontalLineTo(18f)
+            curveTo(19.4f, 7f, 20.5f, 8.1f, 20.5f, 9.5f)
+            verticalLineTo(17f)
+            curveTo(20.5f, 18.4f, 19.4f, 19.5f, 18f, 19.5f)
+            horizontalLineTo(6f)
+            curveTo(4.6f, 19.5f, 3.5f, 18.4f, 3.5f, 17f)
+            close()
         }
     }
 
     val FolderOpen: ImageVector by lazy {
-        simpleVector("FolderOpen") {
-            moveTo(20f, 6f); horizontalLineTo(12f); lineTo(10f, 4f); horizontalLineTo(4f)
-            curveTo(2.9f, 4f, 2.01f, 4.9f, 2.01f, 6f); lineTo(2f, 18f)
-            curveTo(2f, 19.1f, 2.9f, 20f, 4f, 20f); horizontalLineTo(20f)
-            curveTo(21.1f, 20f, 22f, 19.1f, 22f, 18f); verticalLineTo(8f)
-            curveTo(22f, 6.9f, 21.1f, 6f, 20f, 6f); close()
-            moveTo(20f, 18f); horizontalLineTo(4f); verticalLineTo(8f); horizontalLineTo(20f); close()
+        strokeVector("FolderOpen") {
+            moveTo(3.5f, 17.5f)
+            verticalLineTo(7f)
+            curveTo(3.5f, 5.6f, 4.6f, 4.5f, 6f, 4.5f)
+            horizontalLineTo(9.4f)
+            lineTo(11.6f, 7f)
+            horizontalLineTo(17.5f)
+            curveTo(18.6f, 7f, 19.5f, 7.9f, 19.5f, 9f)
+            verticalLineTo(10.5f)
+            moveTo(3.5f, 18f)
+            lineTo(5.6f, 12f)
+            curveTo(5.9f, 11.1f, 6.8f, 10.5f, 7.7f, 10.5f)
+            horizontalLineTo(19.6f)
+            curveTo(20.9f, 10.5f, 21.8f, 11.7f, 21.4f, 12.9f)
+            lineTo(19.9f, 17.9f)
+            curveTo(19.6f, 18.8f, 18.8f, 19.5f, 17.8f, 19.5f)
+            horizontalLineTo(5.2f)
+            curveTo(4.1f, 19.5f, 3.2f, 18.8f, 3.5f, 18f)
         }
     }
 
     val CreateNewFolder: ImageVector by lazy {
-        simpleVector("CreateNewFolder") {
-            moveTo(20f, 6f); horizontalLineTo(12f); lineTo(10f, 4f); horizontalLineTo(4f)
-            curveTo(2.89f, 4f, 2.01f, 4.89f, 2.01f, 6f); lineTo(2f, 18f)
-            curveTo(2f, 19.11f, 2.89f, 20f, 4f, 20f); horizontalLineTo(20f)
-            curveTo(21.11f, 20f, 22f, 19.11f, 22f, 18f); verticalLineTo(8f)
-            curveTo(22f, 6.89f, 21.11f, 6f, 20f, 6f); close()
-            moveTo(20f, 18f); horizontalLineTo(4f); verticalLineTo(8f); horizontalLineTo(20f); close()
-            moveTo(12f, 14f); horizontalLineTo(14f); verticalLineTo(16f); horizontalLineTo(16f)
-            verticalLineTo(14f); horizontalLineTo(18f); verticalLineTo(12f); horizontalLineTo(16f)
-            verticalLineTo(10f); horizontalLineTo(14f); verticalLineTo(12f); horizontalLineTo(12f); close()
+        strokeVector("CreateNewFolder") {
+            moveTo(3.5f, 7f)
+            curveTo(3.5f, 5.6f, 4.6f, 4.5f, 6f, 4.5f)
+            horizontalLineTo(9.6f)
+            lineTo(11.8f, 7f)
+            horizontalLineTo(18f)
+            curveTo(19.4f, 7f, 20.5f, 8.1f, 20.5f, 9.5f)
+            verticalLineTo(17f)
+            curveTo(20.5f, 18.4f, 19.4f, 19.5f, 18f, 19.5f)
+            horizontalLineTo(6f)
+            curveTo(4.6f, 19.5f, 3.5f, 18.4f, 3.5f, 17f)
+            close()
+            moveTo(12f, 10.5f); verticalLineTo(16f)
+            moveTo(9.25f, 13.25f); horizontalLineTo(14.75f)
         }
     }
 
     val SdStorage: ImageVector by lazy {
-        simpleVector("SdStorage") {
-            moveTo(18f, 2f); horizontalLineTo(10f); lineTo(4f, 8f); verticalLineTo(20f)
-            curveTo(4f, 21.1f, 4.9f, 22f, 6f, 22f); horizontalLineTo(18f)
-            curveTo(19.1f, 22f, 20f, 21.1f, 20f, 20f); verticalLineTo(4f)
-            curveTo(20f, 2.9f, 19.1f, 2f, 18f, 2f); close()
-            moveTo(18f, 20f); horizontalLineTo(6f); verticalLineTo(8.83f); lineTo(10.83f, 4f); horizontalLineTo(18f); close()
-            moveTo(9f, 7f); horizontalLineTo(11f); verticalLineTo(11f); horizontalLineTo(9f); close()
-            moveTo(12f, 7f); horizontalLineTo(14f); verticalLineTo(11f); horizontalLineTo(12f); close()
-            moveTo(15f, 7f); horizontalLineTo(17f); verticalLineTo(11f); horizontalLineTo(15f); close()
+        strokeVector("SdStorage") {
+            moveTo(9.8f, 3.5f)
+            horizontalLineTo(16.8f)
+            curveTo(18.1f, 3.5f, 19.2f, 4.6f, 19.2f, 5.9f)
+            verticalLineTo(18.1f)
+            curveTo(19.2f, 19.4f, 18.1f, 20.5f, 16.8f, 20.5f)
+            horizontalLineTo(7.2f)
+            curveTo(5.9f, 20.5f, 4.8f, 19.4f, 4.8f, 18.1f)
+            verticalLineTo(8.5f)
+            close()
+            moveTo(9.5f, 7.5f); verticalLineTo(10.5f)
+            moveTo(12.5f, 7.5f); verticalLineTo(10.5f)
+            moveTo(15.5f, 7.5f); verticalLineTo(10.5f)
         }
     }
 
     val VideoLibrary: ImageVector by lazy {
-        simpleVector("VideoLibrary") {
-            moveTo(4f, 6f); horizontalLineTo(2f); verticalLineTo(20f)
-            curveTo(2f, 21.1f, 2.9f, 22f, 4f, 22f); horizontalLineTo(18f); verticalLineTo(20f); horizontalLineTo(4f); close()
-            moveTo(20f, 2f); horizontalLineTo(8f)
-            curveTo(6.9f, 2f, 6f, 2.9f, 6f, 4f); verticalLineTo(16f)
-            curveTo(6f, 17.1f, 6.9f, 18f, 8f, 18f); horizontalLineTo(20f)
-            curveTo(21.1f, 18f, 22f, 17.1f, 22f, 16f); verticalLineTo(4f)
-            curveTo(22f, 2.9f, 21.1f, 2f, 20f, 2f); close()
-            moveTo(20f, 16f); horizontalLineTo(8f); verticalLineTo(4f); horizontalLineTo(20f); close()
-            moveTo(12f, 5.5f); verticalLineTo(14.5f); lineTo(18f, 10f); close()
+        strokeVector("VideoLibrary") {
+            moveTo(6.5f, 5.5f)
+            curveTo(6.5f, 4.1f, 7.6f, 3f, 9f, 3f)
+            horizontalLineTo(18.5f)
+            curveTo(19.9f, 3f, 21f, 4.1f, 21f, 5.5f)
+            verticalLineTo(14.5f)
+            curveTo(21f, 15.9f, 19.9f, 17f, 18.5f, 17f)
+            horizontalLineTo(9f)
+            curveTo(7.6f, 17f, 6.5f, 15.9f, 6.5f, 14.5f)
+            close()
+            moveTo(3.5f, 7.5f)
+            verticalLineTo(18f)
+            curveTo(3.5f, 19.7f, 4.8f, 21f, 6.5f, 21f)
+            horizontalLineTo(16.5f)
+            moveTo(12f, 7.5f); lineTo(16.5f, 10f); lineTo(12f, 12.5f); close()
         }
     }
 
     val Movie: ImageVector by lazy {
-        simpleVector("Movie") {
-            moveTo(18f, 4f); lineTo(20f, 8f); horizontalLineTo(17f); lineTo(15f, 4f); horizontalLineTo(13f)
-            lineTo(15f, 8f); horizontalLineTo(12f); lineTo(10f, 4f); horizontalLineTo(8f)
-            lineTo(10f, 8f); horizontalLineTo(7f); lineTo(5f, 4f); horizontalLineTo(4f)
-            curveTo(2.9f, 4f, 2f, 4.9f, 2f, 6f); verticalLineTo(18f)
-            curveTo(2f, 19.1f, 2.9f, 20f, 4f, 20f); horizontalLineTo(20f)
-            curveTo(21.1f, 20f, 22f, 19.1f, 22f, 18f); verticalLineTo(4f); close()
-            moveTo(20f, 18f); horizontalLineTo(4f); verticalLineTo(10f); horizontalLineTo(20f); close()
+        strokeVector("Movie") {
+            moveTo(5.5f, 4.5f)
+            horizontalLineTo(18.5f)
+            curveTo(19.9f, 4.5f, 21f, 5.6f, 21f, 7f)
+            verticalLineTo(17f)
+            curveTo(21f, 18.4f, 19.9f, 19.5f, 18.5f, 19.5f)
+            horizontalLineTo(5.5f)
+            curveTo(4.1f, 19.5f, 3f, 18.4f, 3f, 17f)
+            verticalLineTo(7f)
+            curveTo(3f, 5.6f, 4.1f, 4.5f, 5.5f, 4.5f)
+            close()
+            moveTo(3f, 9f); horizontalLineTo(21f)
+            moveTo(8.5f, 4.5f); lineTo(6.5f, 9f)
+            moveTo(13.5f, 4.5f); lineTo(11.5f, 9f)
+            moveTo(18.5f, 4.5f); lineTo(16.5f, 9f)
         }
     }
 
     val GridView: ImageVector by lazy {
-        simpleVector("GridView") {
-            moveTo(3f, 3f); horizontalLineTo(11f); verticalLineTo(11f); horizontalLineTo(3f); close()
-            moveTo(5f, 5f); verticalLineTo(9f); horizontalLineTo(9f); verticalLineTo(5f); close()
-            moveTo(13f, 3f); horizontalLineTo(21f); verticalLineTo(11f); horizontalLineTo(13f); close()
-            moveTo(15f, 5f); verticalLineTo(9f); horizontalLineTo(19f); verticalLineTo(5f); close()
-            moveTo(3f, 13f); horizontalLineTo(11f); verticalLineTo(21f); horizontalLineTo(3f); close()
-            moveTo(5f, 15f); verticalLineTo(19f); horizontalLineTo(9f); verticalLineTo(15f); close()
-            moveTo(13f, 13f); horizontalLineTo(21f); verticalLineTo(21f); horizontalLineTo(13f); close()
-            moveTo(15f, 15f); verticalLineTo(19f); horizontalLineTo(19f); verticalLineTo(15f); close()
+        strokeVector("GridView") {
+            moveTo(5.5f, 4f); horizontalLineTo(8.5f)
+            curveTo(9.6f, 4f, 10.5f, 4.9f, 10.5f, 6f); verticalLineTo(8.5f)
+            curveTo(10.5f, 9.6f, 9.6f, 10.5f, 8.5f, 10.5f); horizontalLineTo(5.5f)
+            curveTo(4.4f, 10.5f, 3.5f, 9.6f, 3.5f, 8.5f); verticalLineTo(6f)
+            curveTo(3.5f, 4.9f, 4.4f, 4f, 5.5f, 4f); close()
+
+            moveTo(15.5f, 4f); horizontalLineTo(18.5f)
+            curveTo(19.6f, 4f, 20.5f, 4.9f, 20.5f, 6f); verticalLineTo(8.5f)
+            curveTo(20.5f, 9.6f, 19.6f, 10.5f, 18.5f, 10.5f); horizontalLineTo(15.5f)
+            curveTo(14.4f, 10.5f, 13.5f, 9.6f, 13.5f, 8.5f); verticalLineTo(6f)
+            curveTo(13.5f, 4.9f, 14.4f, 4f, 15.5f, 4f); close()
+
+            moveTo(5.5f, 13.5f); horizontalLineTo(8.5f)
+            curveTo(9.6f, 13.5f, 10.5f, 14.4f, 10.5f, 15.5f); verticalLineTo(18.5f)
+            curveTo(10.5f, 19.6f, 9.6f, 20.5f, 8.5f, 20.5f); horizontalLineTo(5.5f)
+            curveTo(4.4f, 20.5f, 3.5f, 19.6f, 3.5f, 18.5f); verticalLineTo(15.5f)
+            curveTo(3.5f, 14.4f, 4.4f, 13.5f, 5.5f, 13.5f); close()
+
+            moveTo(15.5f, 13.5f); horizontalLineTo(18.5f)
+            curveTo(19.6f, 13.5f, 20.5f, 14.4f, 20.5f, 15.5f); verticalLineTo(18.5f)
+            curveTo(20.5f, 19.6f, 19.6f, 20.5f, 18.5f, 20.5f); horizontalLineTo(15.5f)
+            curveTo(14.4f, 20.5f, 13.5f, 19.6f, 13.5f, 18.5f); verticalLineTo(15.5f)
+            curveTo(13.5f, 14.4f, 14.4f, 13.5f, 15.5f, 13.5f); close()
         }
     }
 
     val ViewList: ImageVector by lazy {
-        simpleVector("ViewList") {
-            moveTo(3f, 5f); horizontalLineTo(21f); verticalLineTo(9f); horizontalLineTo(3f); close()
-            moveTo(3f, 10f); horizontalLineTo(21f); verticalLineTo(14f); horizontalLineTo(3f); close()
-            moveTo(3f, 15f); horizontalLineTo(21f); verticalLineTo(19f); horizontalLineTo(3f); close()
+        strokeVector("ViewList") {
+            moveTo(8f, 6.5f); horizontalLineTo(20f)
+            moveTo(8f, 12f); horizontalLineTo(20f)
+            moveTo(8f, 17.5f); horizontalLineTo(20f)
+            moveTo(4f, 6.5f); horizontalLineTo(4.4f)
+            moveTo(4f, 12f); horizontalLineTo(4.4f)
+            moveTo(4f, 17.5f); horizontalLineTo(4.4f)
         }
     }
 
     val Sort: ImageVector by lazy {
-        simpleVector("Sort") {
-            moveTo(3f, 18f); horizontalLineTo(9f); verticalLineTo(16f); horizontalLineTo(3f); close()
-            moveTo(3f, 6f); verticalLineTo(8f); horizontalLineTo(21f); verticalLineTo(6f); close()
-            moveTo(3f, 13f); horizontalLineTo(15f); verticalLineTo(11f); horizontalLineTo(3f); close()
+        strokeVector("Sort") {
+            moveTo(4f, 7f); horizontalLineTo(20f)
+            moveTo(6.5f, 12f); horizontalLineTo(17.5f)
+            moveTo(9.5f, 17f); horizontalLineTo(14.5f)
         }
     }
 
     val Subtitles: ImageVector by lazy {
-        simpleVector("Subtitles") {
-            moveTo(20f, 4f); horizontalLineTo(4f)
-            curveTo(2.9f, 4f, 2f, 4.9f, 2f, 6f); verticalLineTo(18f)
-            curveTo(2f, 19.1f, 2.9f, 20f, 4f, 20f); horizontalLineTo(20f)
-            curveTo(21.1f, 20f, 22f, 19.1f, 22f, 18f); verticalLineTo(6f)
-            curveTo(22f, 4.9f, 21.1f, 4f, 20f, 4f); close()
-            moveTo(20f, 18f); horizontalLineTo(4f); verticalLineTo(6f); horizontalLineTo(20f); close()
-            moveTo(6f, 10f); horizontalLineTo(8f); verticalLineTo(12f); horizontalLineTo(6f); close()
-            moveTo(6f, 14f); horizontalLineTo(14f); verticalLineTo(16f); horizontalLineTo(6f); close()
-            moveTo(16f, 14f); horizontalLineTo(18f); verticalLineTo(16f); horizontalLineTo(16f); close()
-            moveTo(10f, 10f); horizontalLineTo(18f); verticalLineTo(12f); horizontalLineTo(10f); close()
+        strokeVector("Subtitles") {
+            moveTo(5.5f, 5f); horizontalLineTo(18.5f)
+            curveTo(19.9f, 5f, 21f, 6.1f, 21f, 7.5f); verticalLineTo(16.5f)
+            curveTo(21f, 17.9f, 19.9f, 19f, 18.5f, 19f); horizontalLineTo(5.5f)
+            curveTo(4.1f, 19f, 3f, 17.9f, 3f, 16.5f); verticalLineTo(7.5f)
+            curveTo(3f, 6.1f, 4.1f, 5f, 5.5f, 5f); close()
+            moveTo(6.8f, 12f); horizontalLineTo(10.5f)
+            moveTo(13.2f, 12f); horizontalLineTo(17.2f)
+            moveTo(6.8f, 15.2f); horizontalLineTo(13.5f)
+            moveTo(15.8f, 15.2f); horizontalLineTo(17.2f)
         }
     }
 
     val SkipPrevious: ImageVector by lazy {
-        simpleVector("SkipPrevious") {
-            moveTo(6f, 6f); horizontalLineTo(8f); verticalLineTo(18f); horizontalLineTo(6f); close()
-            moveTo(9.5f, 12f); lineTo(18f, 18f); verticalLineTo(6f); close()
+        filledVector("SkipPrevious") {
+            moveTo(6f, 6f); curveTo(6f, 5.45f, 6.45f, 5f, 7f, 5f)
+            curveTo(7.55f, 5f, 8f, 5.45f, 8f, 6f); verticalLineTo(18f)
+            curveTo(8f, 18.55f, 7.55f, 19f, 7f, 19f)
+            curveTo(6.45f, 19f, 6f, 18.55f, 6f, 18f); close()
+            moveTo(10f, 12.8f)
+            curveTo(9.4f, 12.4f, 9.4f, 11.6f, 10f, 11.2f)
+            lineTo(17.4f, 6.2f)
+            curveTo(18.1f, 5.75f, 19f, 6.25f, 19f, 7.05f)
+            verticalLineTo(16.95f)
+            curveTo(19f, 17.75f, 18.1f, 18.25f, 17.4f, 17.8f); close()
         }
     }
 
     val SkipNext: ImageVector by lazy {
-        simpleVector("SkipNext") {
-            moveTo(6f, 18f); lineTo(14.5f, 12f); lineTo(6f, 6f); close()
-            moveTo(16f, 6f); horizontalLineTo(18f); verticalLineTo(18f); horizontalLineTo(16f); close()
+        filledVector("SkipNext") {
+            moveTo(16f, 6f); curveTo(16f, 5.45f, 16.45f, 5f, 17f, 5f)
+            curveTo(17.55f, 5f, 18f, 5.45f, 18f, 6f); verticalLineTo(18f)
+            curveTo(18f, 18.55f, 17.55f, 19f, 17f, 19f)
+            curveTo(16.45f, 19f, 16f, 18.55f, 16f, 18f); close()
+            moveTo(14f, 12.8f)
+            curveTo(14.6f, 12.4f, 14.6f, 11.6f, 14f, 11.2f)
+            lineTo(6.6f, 6.2f)
+            curveTo(5.9f, 5.75f, 5f, 6.25f, 5f, 7.05f)
+            verticalLineTo(16.95f)
+            curveTo(5f, 17.75f, 5.9f, 18.25f, 6.6f, 17.8f); close()
         }
     }
 
     val Speed: ImageVector by lazy {
-        simpleVector("Speed") {
-            moveTo(20.38f, 8.57f); lineTo(19.15f, 10.42f)
-            curveTo(19.7f, 11.49f, 20f, 12.71f, 20f, 14f)
-            curveTo(20f, 15.13f, 19.76f, 16.21f, 19.33f, 17.18f)
-            lineTo(20.82f, 18.67f)
-            curveTo(21.56f, 17.28f, 22f, 15.69f, 22f, 14f)
-            curveTo(22f, 12.01f, 21.41f, 10.15f, 20.38f, 8.57f); close()
-            moveTo(12f, 4f)
-            curveTo(6.48f, 4f, 2f, 8.48f, 2f, 14f)
-            curveTo(2f, 15.69f, 2.44f, 17.28f, 3.18f, 18.67f)
-            lineTo(4.67f, 17.18f)
-            curveTo(4.24f, 16.21f, 4f, 15.13f, 4f, 14f)
-            curveTo(4f, 9.58f, 7.58f, 6f, 12f, 6f)
-            curveTo(13.29f, 6f, 14.51f, 6.3f, 15.58f, 6.85f)
-            lineTo(17.43f, 5.62f)
-            curveTo(15.85f, 4.59f, 13.99f, 4f, 12f, 4f); close()
-            moveTo(15.95f, 8.05f); lineTo(10.59f, 13.41f)
-            curveTo(10.22f, 13.78f, 10f, 14.29f, 10f, 14.83f)
-            curveTo(10f, 15.93f, 10.9f, 16.83f, 12f, 16.83f)
-            curveTo(12.54f, 16.83f, 13.05f, 16.61f, 13.41f, 16.24f)
-            lineTo(18.78f, 10.88f); close()
+        strokeVector("Speed") {
+            moveTo(4.6f, 18f)
+            curveTo(3.6f, 16.5f, 3f, 14.7f, 3f, 12.8f)
+            curveTo(3f, 7.9f, 7f, 4f, 12f, 4f)
+            curveTo(17f, 4f, 21f, 7.9f, 21f, 12.8f)
+            curveTo(21f, 14.7f, 20.4f, 16.5f, 19.4f, 18f)
+            moveTo(12f, 13.8f); lineTo(16.2f, 9.2f)
+            moveTo(12f, 15.2f); horizontalLineTo(12.01f)
         }
     }
 
     val Audiotrack: ImageVector by lazy {
-        simpleVector("Audiotrack") {
-            moveTo(12f, 3f); verticalLineTo(13.55f)
-            curveTo(11.41f, 13.21f, 10.73f, 13f, 10f, 13f)
-            curveTo(7.79f, 13f, 6f, 14.79f, 6f, 17f)
-            curveTo(6f, 19.21f, 7.79f, 21f, 10f, 21f)
-            curveTo(12.21f, 21f, 14f, 19.21f, 14f, 17f)
-            verticalLineTo(7f); horizontalLineTo(18f); verticalLineTo(3f); close()
+        strokeVector("Audiotrack") {
+            moveTo(11f, 17f)
+            curveTo(11f, 18.65f, 9.65f, 20f, 8f, 20f)
+            curveTo(6.35f, 20f, 5f, 18.65f, 5f, 17f)
+            curveTo(5f, 15.35f, 6.35f, 14f, 8f, 14f)
+            curveTo(9.65f, 14f, 11f, 15.35f, 11f, 17f); close()
+            moveTo(11f, 17f); verticalLineTo(5.5f); lineTo(18.5f, 4f); verticalLineTo(14.5f)
+            moveTo(18.5f, 14.5f)
+            curveTo(18.5f, 16.15f, 17.15f, 17.5f, 15.5f, 17.5f)
+            curveTo(13.85f, 17.5f, 12.5f, 16.15f, 12.5f, 14.5f)
+            curveTo(12.5f, 12.85f, 13.85f, 11.5f, 15.5f, 11.5f)
+            curveTo(17.15f, 11.5f, 18.5f, 12.85f, 18.5f, 14.5f); close()
         }
     }
 
     val AspectRatio: ImageVector by lazy {
-        simpleVector("AspectRatio") {
-            moveTo(19f, 12f); horizontalLineTo(17f); verticalLineTo(15f); horizontalLineTo(14f); verticalLineTo(17f); horizontalLineTo(19f); close()
-            moveTo(7f, 9f); horizontalLineTo(10f); verticalLineTo(7f); horizontalLineTo(5f); verticalLineTo(12f); horizontalLineTo(7f); close()
-            moveTo(21f, 3f); horizontalLineTo(3f)
-            curveTo(1.9f, 3f, 1f, 3.9f, 1f, 5f); verticalLineTo(19f)
-            curveTo(1f, 20.1f, 1.9f, 21f, 3f, 21f); horizontalLineTo(21f)
-            curveTo(22.1f, 21f, 23f, 20.1f, 23f, 19f); verticalLineTo(5f)
-            curveTo(23f, 3.9f, 22.1f, 3f, 21f, 3f); close()
-            moveTo(21f, 19f); horizontalLineTo(3f); verticalLineTo(5f); horizontalLineTo(21f); close()
+        strokeVector("AspectRatio") {
+            moveTo(5.5f, 5f); horizontalLineTo(18.5f)
+            curveTo(19.9f, 5f, 21f, 6.1f, 21f, 7.5f); verticalLineTo(16.5f)
+            curveTo(21f, 17.9f, 19.9f, 19f, 18.5f, 19f); horizontalLineTo(5.5f)
+            curveTo(4.1f, 19f, 3f, 17.9f, 3f, 16.5f); verticalLineTo(7.5f)
+            curveTo(3f, 6.1f, 4.1f, 5f, 5.5f, 5f); close()
+            moveTo(6.5f, 11.5f); verticalLineTo(8.5f); horizontalLineTo(9.5f)
+            moveTo(17.5f, 12.5f); verticalLineTo(15.5f); horizontalLineTo(14.5f)
         }
     }
 
     val Replay: ImageVector by lazy {
-        simpleVector("Replay") {
-            moveTo(12f, 5f); verticalLineTo(1f); lineTo(7f, 6f); lineTo(12f, 11f); verticalLineTo(7f)
-            curveTo(15.31f, 7f, 18f, 9.69f, 18f, 13f)
-            curveTo(18f, 16.31f, 15.31f, 19f, 12f, 19f)
-            curveTo(8.69f, 19f, 6f, 16.31f, 6f, 13f)
-            horizontalLineTo(4f)
-            curveTo(4f, 17.42f, 7.58f, 21f, 12f, 21f)
-            curveTo(16.42f, 21f, 20f, 17.42f, 20f, 13f)
-            curveTo(20f, 8.58f, 16.42f, 5f, 12f, 5f); close()
+        strokeVector("Replay") {
+            moveTo(5.2f, 11.5f)
+            curveTo(5.8f, 7.8f, 8.9f, 5f, 12.7f, 5f)
+            curveTo(16.8f, 5f, 20f, 8.3f, 20f, 12.4f)
+            curveTo(20f, 16.5f, 16.8f, 19.8f, 12.7f, 19.8f)
+            curveTo(9.8f, 19.8f, 7.2f, 18.2f, 6f, 15.8f)
+            moveTo(5f, 6.8f); verticalLineTo(11.6f); horizontalLineTo(9.8f)
         }
     }
 
     val FastForward: ImageVector by lazy {
-        simpleVector("FastForward") {
-            moveTo(4f, 18f); lineTo(12.5f, 12f); lineTo(4f, 6f); close()
-            moveTo(13f, 6f); verticalLineTo(18f); lineTo(21.5f, 12f); close()
+        filledVector("FastForward") {
+            moveTo(3.8f, 6.8f)
+            curveTo(3.8f, 6f, 4.7f, 5.5f, 5.4f, 5.95f)
+            lineTo(12.2f, 11.15f)
+            curveTo(12.8f, 11.55f, 12.8f, 12.45f, 12.2f, 12.85f)
+            lineTo(5.4f, 18.05f)
+            curveTo(4.7f, 18.5f, 3.8f, 18f, 3.8f, 17.2f); close()
+
+            moveTo(12.2f, 6.8f)
+            curveTo(12.2f, 6f, 13.1f, 5.5f, 13.8f, 5.95f)
+            lineTo(20.6f, 11.15f)
+            curveTo(21.2f, 11.55f, 21.2f, 12.45f, 20.6f, 12.85f)
+            lineTo(13.8f, 18.05f)
+            curveTo(13.1f, 18.5f, 12.2f, 18f, 12.2f, 17.2f); close()
         }
     }
 
     val DeleteSweep: ImageVector by lazy {
-        simpleVector("DeleteSweep") {
-            moveTo(15f, 16f); horizontalLineTo(19f); verticalLineTo(18f); horizontalLineTo(15f); close()
-            moveTo(15f, 8f); horizontalLineTo(22f); verticalLineTo(10f); horizontalLineTo(15f); close()
-            moveTo(15f, 12f); horizontalLineTo(21f); verticalLineTo(14f); horizontalLineTo(15f); close()
-            moveTo(3f, 18f); curveTo(3f, 19.1f, 3.9f, 20f, 5f, 20f); horizontalLineTo(11f)
-            curveTo(12.1f, 20f, 13f, 19.1f, 13f, 18f); verticalLineTo(8f); horizontalLineTo(3f); close()
-            moveTo(14f, 5f); horizontalLineTo(11f); lineTo(10f, 4f); horizontalLineTo(6f)
-            lineTo(5f, 5f); horizontalLineTo(2f); verticalLineTo(7f); horizontalLineTo(14f); close()
+        strokeVector("DeleteSweep") {
+            moveTo(4f, 7.5f); horizontalLineTo(13.5f)
+            moveTo(6.5f, 7.5f); verticalLineTo(5.5f)
+            curveTo(6.5f, 4.7f, 7.2f, 4f, 8f, 4f); horizontalLineTo(9.5f)
+            curveTo(10.3f, 4f, 11f, 4.7f, 11f, 5.5f); verticalLineTo(7.5f)
+            moveTo(5.2f, 7.5f); lineTo(5.9f, 18f)
+            curveTo(6f, 19.1f, 6.9f, 20f, 8f, 20f); horizontalLineTo(9.5f)
+            curveTo(10.6f, 20f, 11.5f, 19.1f, 11.6f, 18f); lineTo(12.3f, 7.5f)
+            moveTo(15.5f, 10f); horizontalLineTo(20.5f)
+            moveTo(15.5f, 13.8f); horizontalLineTo(19.5f)
+            moveTo(15.5f, 17.6f); horizontalLineTo(18f)
         }
     }
 
     val Tv: ImageVector by lazy {
-        simpleVector("Tv") {
-            moveTo(21f, 3f); horizontalLineTo(3f)
-            curveTo(1.9f, 3f, 1f, 3.9f, 1f, 5f); verticalLineTo(17f)
-            curveTo(1f, 18.1f, 1.9f, 19f, 3f, 19f); horizontalLineTo(8f); verticalLineTo(21f); horizontalLineTo(16f); verticalLineTo(19f); horizontalLineTo(21f)
-            curveTo(22.1f, 19f, 22.99f, 18.1f, 22.99f, 17f); lineTo(23f, 5f)
-            curveTo(23f, 3.9f, 22.1f, 3f, 21f, 3f); close()
-            moveTo(21f, 17f); horizontalLineTo(3f); verticalLineTo(5f); horizontalLineTo(21f); close()
+        strokeVector("Tv") {
+            moveTo(5f, 4.5f); horizontalLineTo(19f)
+            curveTo(20.4f, 4.5f, 21.5f, 5.6f, 21.5f, 7f); verticalLineTo(15.5f)
+            curveTo(21.5f, 16.9f, 20.4f, 18f, 19f, 18f); horizontalLineTo(5f)
+            curveTo(3.6f, 18f, 2.5f, 16.9f, 2.5f, 15.5f); verticalLineTo(7f)
+            curveTo(2.5f, 5.6f, 3.6f, 4.5f, 5f, 4.5f); close()
+            moveTo(8.5f, 20.8f); horizontalLineTo(15.5f)
         }
     }
 
     val Cloud: ImageVector by lazy {
-        simpleVector("Cloud") {
-            moveTo(19.35f, 10.04f)
-            curveTo(18.67f, 6.59f, 15.64f, 4f, 12f, 4f)
-            curveTo(9.11f, 4f, 6.6f, 5.64f, 5.35f, 8.04f)
-            curveTo(2.34f, 8.36f, 0f, 10.91f, 0f, 14f)
-            curveTo(0f, 17.31f, 2.69f, 20f, 6f, 20f)
-            horizontalLineTo(19f)
-            curveTo(21.76f, 20f, 24f, 17.76f, 24f, 15f)
-            curveTo(24f, 12.36f, 21.95f, 10.22f, 19.35f, 10.04f); close()
-            moveTo(19f, 18f); horizontalLineTo(6f)
-            curveTo(3.79f, 18f, 2f, 16.21f, 2f, 14f)
-            curveTo(2f, 11.95f, 3.53f, 10.24f, 5.56f, 10.03f)
-            lineTo(6.63f, 9.92f); lineTo(7.13f, 8.97f)
-            curveTo(8.08f, 7.14f, 9.94f, 6f, 12f, 6f)
-            curveTo(14.62f, 6f, 16.88f, 7.86f, 17.39f, 10.43f)
-            lineTo(17.69f, 11.93f); lineTo(19.22f, 12.04f)
-            curveTo(20.78f, 12.14f, 22f, 13.45f, 22f, 15f)
-            curveTo(22f, 16.65f, 20.65f, 18f, 19f, 18f); close()
+        strokeVector("Cloud") {
+            moveTo(7.2f, 18.5f); horizontalLineTo(17.6f)
+            curveTo(19.9f, 18.5f, 21.7f, 16.7f, 21.7f, 14.5f)
+            curveTo(21.7f, 12.5f, 20.2f, 10.8f, 18.3f, 10.5f)
+            curveTo(17.6f, 7.4f, 14.9f, 5.2f, 11.7f, 5.2f)
+            curveTo(8.1f, 5.2f, 5.1f, 8f, 4.9f, 11.6f)
+            curveTo(3.3f, 12.2f, 2.3f, 13.7f, 2.3f, 15.3f)
+            curveTo(2.3f, 17.1f, 4.5f, 18.5f, 7.2f, 18.5f); close()
         }
     }
 
     val Pause: ImageVector by lazy {
-        simpleVector("Pause") {
-            moveTo(6f, 5f); horizontalLineTo(10f); verticalLineTo(19f); horizontalLineTo(6f); close()
-            moveTo(14f, 5f); horizontalLineTo(18f); verticalLineTo(19f); horizontalLineTo(14f); close()
+        filledVector("Pause") {
+            moveTo(7.2f, 5.5f); horizontalLineTo(9.8f)
+            curveTo(10.5f, 5.5f, 11f, 6f, 11f, 6.7f); verticalLineTo(17.3f)
+            curveTo(11f, 18f, 10.5f, 18.5f, 9.8f, 18.5f); horizontalLineTo(7.2f)
+            curveTo(6.5f, 18.5f, 6f, 18f, 6f, 17.3f); verticalLineTo(6.7f)
+            curveTo(6f, 6f, 6.5f, 5.5f, 7.2f, 5.5f); close()
+
+            moveTo(14.2f, 5.5f); horizontalLineTo(16.8f)
+            curveTo(17.5f, 5.5f, 18f, 6f, 18f, 6.7f); verticalLineTo(17.3f)
+            curveTo(18f, 18f, 17.5f, 18.5f, 16.8f, 18.5f); horizontalLineTo(14.2f)
+            curveTo(13.5f, 18.5f, 13f, 18f, 13f, 17.3f); verticalLineTo(6.7f)
+            curveTo(13f, 6f, 13.5f, 5.5f, 14.2f, 5.5f); close()
         }
     }
 
     val VolumeUp: ImageVector by lazy {
-        simpleVector("VolumeUp") {
-            moveTo(3f, 9f); verticalLineTo(15f); horizontalLineTo(7f); lineTo(12f, 20f); verticalLineTo(4f); lineTo(7f, 9f); close()
-            moveTo(16.5f, 12f); curveTo(16.5f, 10.23f, 15.48f, 8.71f, 14f, 7.97f); verticalLineTo(16.02f)
-            curveTo(15.48f, 15.29f, 16.5f, 13.77f, 16.5f, 12f); close()
-            moveTo(14f, 3.23f); verticalLineTo(5.29f); curveTo(16.89f, 6.15f, 19f, 8.83f, 19f, 12f)
-            curveTo(19f, 15.17f, 16.89f, 17.85f, 14f, 18.71f); verticalLineTo(20.77f)
-            curveTo(18.01f, 19.86f, 21f, 16.28f, 21f, 12f)
-            curveTo(21f, 7.72f, 18.01f, 4.14f, 14f, 3.23f); close()
+        strokeVector("VolumeUp") {
+            moveTo(4f, 9.5f); horizontalLineTo(7.4f); lineTo(12.2f, 5.4f); verticalLineTo(18.6f)
+            lineTo(7.4f, 14.5f); horizontalLineTo(4f); close()
+            moveTo(15.6f, 9.2f); curveTo(16.8f, 10.6f, 16.8f, 13.4f, 15.6f, 14.8f)
+            moveTo(18.4f, 6.8f); curveTo(20.9f, 9.6f, 20.9f, 14.4f, 18.4f, 17.2f)
         }
     }
 
     val VolumeOff: ImageVector by lazy {
-        simpleVector("VolumeOff") {
-            moveTo(3f, 9f); verticalLineTo(15f); horizontalLineTo(7f); lineTo(12f, 20f); verticalLineTo(4f); lineTo(7f, 9f); close()
-            moveTo(16.5f, 12f); lineTo(19.5f, 9f); lineTo(20.9f, 10.4f); lineTo(17.9f, 13.4f)
-            lineTo(20.9f, 16.4f); lineTo(19.5f, 17.8f); lineTo(16.5f, 14.8f); lineTo(13.5f, 17.8f)
-            lineTo(12.1f, 16.4f); lineTo(15.1f, 13.4f); lineTo(12.1f, 10.4f); lineTo(13.5f, 9f); close()
+        strokeVector("VolumeOff") {
+            moveTo(4f, 9.5f); horizontalLineTo(7.4f); lineTo(12.2f, 5.4f); verticalLineTo(18.6f)
+            lineTo(7.4f, 14.5f); horizontalLineTo(4f); close()
+            moveTo(15.8f, 9.4f); lineTo(20.4f, 14.6f)
+            moveTo(20.4f, 9.4f); lineTo(15.8f, 14.6f)
         }
     }
 
     val Brightness: ImageVector by lazy {
-        simpleVector("Brightness") {
-            moveTo(12f, 7f)
-            curveTo(9.24f, 7f, 7f, 9.24f, 7f, 12f)
-            curveTo(7f, 14.76f, 9.24f, 17f, 12f, 17f)
-            curveTo(14.76f, 17f, 17f, 14.76f, 17f, 12f)
-            curveTo(17f, 9.24f, 14.76f, 7f, 12f, 7f); close()
-            moveTo(11f, 1f); horizontalLineTo(13f); verticalLineTo(4f); horizontalLineTo(11f); close()
-            moveTo(11f, 20f); horizontalLineTo(13f); verticalLineTo(23f); horizontalLineTo(11f); close()
-            moveTo(1f, 11f); horizontalLineTo(4f); verticalLineTo(13f); horizontalLineTo(1f); close()
-            moveTo(20f, 11f); horizontalLineTo(23f); verticalLineTo(13f); horizontalLineTo(20f); close()
-            moveTo(4.22f, 5.64f); lineTo(5.64f, 4.22f); lineTo(7.76f, 6.34f); lineTo(6.34f, 7.76f); close()
-            moveTo(16.24f, 17.66f); lineTo(17.66f, 16.24f); lineTo(19.78f, 18.36f); lineTo(18.36f, 19.78f); close()
-            moveTo(16.24f, 6.34f); lineTo(18.36f, 4.22f); lineTo(19.78f, 5.64f); lineTo(17.66f, 7.76f); close()
-            moveTo(4.22f, 18.36f); lineTo(6.34f, 16.24f); lineTo(7.76f, 17.66f); lineTo(5.64f, 19.78f); close()
+        strokeVector("Brightness") {
+            moveTo(12f, 8f)
+            curveTo(14.2f, 8f, 16f, 9.8f, 16f, 12f)
+            curveTo(16f, 14.2f, 14.2f, 16f, 12f, 16f)
+            curveTo(9.8f, 16f, 8f, 14.2f, 8f, 12f)
+            curveTo(8f, 9.8f, 9.8f, 8f, 12f, 8f); close()
+            moveTo(12f, 3f); verticalLineTo(4.8f)
+            moveTo(12f, 19.2f); verticalLineTo(21f)
+            moveTo(3f, 12f); horizontalLineTo(4.8f)
+            moveTo(19.2f, 12f); horizontalLineTo(21f)
+            moveTo(5.6f, 5.6f); lineTo(6.9f, 6.9f)
+            moveTo(17.1f, 17.1f); lineTo(18.4f, 18.4f)
+            moveTo(18.4f, 5.6f); lineTo(17.1f, 6.9f)
+            moveTo(6.9f, 17.1f); lineTo(5.6f, 18.4f)
         }
     }
 
     val Lock: ImageVector by lazy {
-        simpleVector("Lock") {
-            moveTo(18f, 8f); horizontalLineTo(17f); verticalLineTo(6f)
-            curveTo(17f, 3.24f, 14.76f, 1f, 12f, 1f)
-            curveTo(9.24f, 1f, 7f, 3.24f, 7f, 6f); verticalLineTo(8f); horizontalLineTo(6f)
-            curveTo(4.9f, 8f, 4f, 8.9f, 4f, 10f); verticalLineTo(20f)
-            curveTo(4f, 21.1f, 4.9f, 22f, 6f, 22f); horizontalLineTo(18f)
-            curveTo(19.1f, 22f, 20f, 21.1f, 20f, 20f); verticalLineTo(10f)
-            curveTo(20f, 8.9f, 19.1f, 8f, 18f, 8f); close()
-            moveTo(9f, 6f); curveTo(9f, 4.34f, 10.34f, 3f, 12f, 3f)
-            curveTo(13.66f, 3f, 15f, 4.34f, 15f, 6f); verticalLineTo(8f); horizontalLineTo(9f); close()
-            moveTo(18f, 20f); horizontalLineTo(6f); verticalLineTo(10f); horizontalLineTo(18f); close()
+        strokeVector("Lock") {
+            moveTo(7f, 10.5f); horizontalLineTo(17f)
+            curveTo(18.4f, 10.5f, 19.5f, 11.6f, 19.5f, 13f); verticalLineTo(18.2f)
+            curveTo(19.5f, 19.6f, 18.4f, 20.7f, 17f, 20.7f); horizontalLineTo(7f)
+            curveTo(5.6f, 20.7f, 4.5f, 19.6f, 4.5f, 18.2f); verticalLineTo(13f)
+            curveTo(4.5f, 11.6f, 5.6f, 10.5f, 7f, 10.5f); close()
+            moveTo(8f, 10.5f); verticalLineTo(7.8f)
+            curveTo(8f, 5.5f, 9.8f, 3.6f, 12f, 3.6f)
+            curveTo(14.2f, 3.6f, 16f, 5.5f, 16f, 7.8f); verticalLineTo(10.5f)
+            moveTo(12f, 14.8f); verticalLineTo(16.6f)
         }
     }
 
     val LockOpen: ImageVector by lazy {
-        simpleVector("LockOpen") {
-            moveTo(18f, 8f); horizontalLineTo(17f); verticalLineTo(6f)
-            curveTo(17f, 3.24f, 14.76f, 1f, 12f, 1f)
-            curveTo(9.24f, 1f, 7f, 3.24f, 7f, 6f); horizontalLineTo(9f)
-            curveTo(9f, 4.34f, 10.34f, 3f, 12f, 3f)
-            curveTo(13.66f, 3f, 15f, 4.34f, 15f, 6f); verticalLineTo(8f); horizontalLineTo(6f)
-            curveTo(4.9f, 8f, 4f, 8.9f, 4f, 10f); verticalLineTo(20f)
-            curveTo(4f, 21.1f, 4.9f, 22f, 6f, 22f); horizontalLineTo(18f)
-            curveTo(19.1f, 22f, 20f, 21.1f, 20f, 20f); verticalLineTo(10f)
-            curveTo(20f, 8.9f, 19.1f, 8f, 18f, 8f); close()
-            moveTo(18f, 20f); horizontalLineTo(6f); verticalLineTo(10f); horizontalLineTo(18f); close()
+        strokeVector("LockOpen") {
+            moveTo(7f, 10.5f); horizontalLineTo(17f)
+            curveTo(18.4f, 10.5f, 19.5f, 11.6f, 19.5f, 13f); verticalLineTo(18.2f)
+            curveTo(19.5f, 19.6f, 18.4f, 20.7f, 17f, 20.7f); horizontalLineTo(7f)
+            curveTo(5.6f, 20.7f, 4.5f, 19.6f, 4.5f, 18.2f); verticalLineTo(13f)
+            curveTo(4.5f, 11.6f, 5.6f, 10.5f, 7f, 10.5f); close()
+            moveTo(8f, 10.5f); verticalLineTo(7.8f)
+            curveTo(8f, 5.5f, 9.8f, 3.6f, 12f, 3.6f)
+            curveTo(13.9f, 3.6f, 15.5f, 5.0f, 15.9f, 6.8f)
+            moveTo(12f, 14.8f); verticalLineTo(16.6f)
         }
     }
 
     val Download: ImageVector by lazy {
-        simpleVector("Download") {
-            moveTo(5f, 20f); horizontalLineTo(19f); verticalLineTo(18f); horizontalLineTo(5f); close()
-            moveTo(19f, 9f); horizontalLineTo(15f); verticalLineTo(3f); horizontalLineTo(9f)
-            verticalLineTo(9f); horizontalLineTo(5f); lineTo(12f, 16f); close()
+        strokeVector("Download") {
+            moveTo(12f, 4.5f); verticalLineTo(15.2f)
+            moveTo(7.5f, 11f); lineTo(12f, 15.5f); lineTo(16.5f, 11f)
+            moveTo(5f, 19.5f); horizontalLineTo(19f)
         }
     }
 
     val Upload: ImageVector by lazy {
-        simpleVector("Upload") {
-            moveTo(5f, 20f); horizontalLineTo(19f); verticalLineTo(18f); horizontalLineTo(5f); close()
-            moveTo(5f, 10f); horizontalLineTo(9f); verticalLineTo(16f); horizontalLineTo(15f)
-            verticalLineTo(10f); horizontalLineTo(19f); lineTo(12f, 3f); close()
+        strokeVector("Upload") {
+            moveTo(12f, 15.5f); verticalLineTo(4.8f)
+            moveTo(7.5f, 9f); lineTo(12f, 4.5f); lineTo(16.5f, 9f)
+            moveTo(5f, 19.5f); horizontalLineTo(19f)
         }
     }
 
-    private fun simpleVector(
+    private fun strokeVector(
         name: String,
-        builder: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit,
+        strokeWidth: Float = 1.85f,
+        builder: PathBuilder.() -> Unit,
+    ): ImageVector = ImageVector.Builder(
+        name = name,
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = strokeWidth,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+            pathBuilder = builder,
+        )
+    }.build()
+
+    private fun filledVector(
+        name: String,
+        builder: PathBuilder.() -> Unit,
     ): ImageVector = ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,

@@ -1243,17 +1243,23 @@ class LocalStorageRepository(private val context: Context) {
 
         val accountsArr = JSONArray()
         loadStorageAccounts().forEach { acc ->
+            val isQuark = acc.protocol == StorageProtocol.QUARK_TV
+            val exportAccountCreds = includeCredentials || isQuark
             val obj = JSONObject()
                 .put("id", acc.id)
                 .put("name", acc.name)
                 .put("serverUrl", acc.serverUrl)
                 .put("initialPath", acc.initialPath)
-                .put("username", if (includeCredentials) acc.username else "")
+                .put("username", if (exportAccountCreds) acc.username else "")
                 .put("protocol", acc.protocol.name)
                 .put("addedAt", acc.addedAt)
-                .put("deviceId", if (includeCredentials) acc.deviceId else "")
+                .put("deviceId", if (exportAccountCreds) acc.deviceId else "")
                 .put("quarkLinkMethod", acc.quarkLinkMethod)
-            if (includeCredentials) {
+            if (isQuark) {
+                // 夸克网盘登录信息始终随备份导出，确保导入后无需重新扫码登录
+                obj.put("refreshToken", acc.refreshToken)
+                obj.put("queryToken", acc.queryToken)
+            } else if (includeCredentials) {
                 obj.put("password", acc.password)
                 obj.put("refreshToken", acc.refreshToken)
                 obj.put("queryToken", acc.queryToken)
@@ -1383,7 +1389,9 @@ class LocalStorageRepository(private val context: Context) {
                     quarkLinkMethod = obj.optString("quarkLinkMethod", "download").ifBlank { "download" },
                 )
                 currentMap[id] = mergedAcc
-                if (mergedAcc.protocol != StorageProtocol.ALIST && mergedAcc.protocol != StorageProtocol.QUARK_TV) {
+                if (mergedAcc.protocol == StorageProtocol.QUARK_TV && mergedAcc.refreshToken.isNotBlank()) {
+                    QuarkTvClient.clearToken(id)
+                } else if (mergedAcc.protocol != StorageProtocol.ALIST && mergedAcc.protocol != StorageProtocol.QUARK_TV) {
                     val creds = JSONObject()
                         .put("user", mergedAcc.username)
                         .put("pass", mergedAcc.password)

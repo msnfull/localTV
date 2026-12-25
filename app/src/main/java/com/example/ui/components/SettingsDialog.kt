@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -44,6 +45,7 @@ import com.example.core.PlayerSettings
 import com.example.core.RemoteThumbPolicy
 import com.example.core.ThumbMode
 import com.example.core.formatFileSize
+import com.example.ui.theme.liquidGlassSurface
 
 /**
  * 纯 TV 遥控器优化设置窗：
@@ -68,10 +70,19 @@ fun SettingsDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(26.dp),
+            color = Color.Transparent,
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(26.dp),
+                    topTint = Color(0x3CF0F8FF),
+                    midTint = Color(0xD40C1B30),
+                    bottomTint = Color(0xEC06101E),
+                    edgeWidth = 1.dp,
+                    edgeBrightAlpha = 0.48f,
+                    edgeMidAlpha = 0.18f,
+                ),
         ) {
             Column(
                 modifier = Modifier
@@ -270,13 +281,13 @@ fun SettingsDialog(
                 // 备份与导出
                 SectionTitle("备份与导出")
                 TvSettingStepperRow(
-                    label = "导出包含账号凭据",
-                    valueText = if (exportIncludeCredentials) "开启（含密码/令牌）" else "关闭（推荐）",
+                    label = "导出包含 WebDAV 密码",
+                    valueText = if (exportIncludeCredentials) "开启（含 WebDAV/Alist 密码）" else "关闭（默认）",
                     onStep = { exportIncludeCredentials = !exportIncludeCredentials },
                     modifier = Modifier.testTag("export_credentials_toggle_row"),
                 )
                 Text(
-                    text = "默认仅导出播放偏好、片源列表与观看进度；如需重装或换机保留网盘登录状态，可开启上方选项（请妥善保管备份文件）。",
+                    text = "夸克网盘登录信息（含免扫码令牌）始终包含，导入后无需重新扫码；如需保留 WebDAV/Alist 密码，可开启上方选项。请妥善保管备份文件。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
