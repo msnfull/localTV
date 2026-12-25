@@ -115,7 +115,7 @@ class LocalStorageRepository(private val context: Context) {
         persistStorageAccounts(current)
     }
 
-    fun saveStorageAccount(account: StorageAccount): SavedSource {
+    fun saveStorageAccount(account: StorageAccount, addToHome: Boolean = true): SavedSource {
         val cleanId = account.id.ifBlank { UUID.randomUUID().toString() }
         val existing = loadStorageAccounts().firstOrNull { it.id == cleanId }
         val finalAccount = if (account.protocol == StorageProtocol.QUARK_TV) {
@@ -163,9 +163,6 @@ class LocalStorageRepository(private val context: Context) {
             webDavCredsPrefs.edit().putString(rootUri, creds.toString()).apply()
         }
 
-        val savedSources = loadSavedSources().filterNot {
-            it.accountId == cleanId || it.uriString == rootUri
-        }.toMutableList()
         val source = SavedSource(
             uriString = rootUri,
             displayName = finalAccount.name,
@@ -173,8 +170,13 @@ class LocalStorageRepository(private val context: Context) {
             addedAt = finalAccount.addedAt,
             accountId = cleanId,
         )
-        savedSources.add(0, source)
-        persistSources(savedSources)
+        if (addToHome) {
+            val savedSources = loadSavedSources().filterNot {
+                it.accountId == cleanId || it.uriString == rootUri
+            }.toMutableList()
+            savedSources.add(0, source)
+            persistSources(savedSources)
+        }
         return source
     }
 
@@ -318,7 +320,7 @@ class LocalStorageRepository(private val context: Context) {
         storageAccountsPrefs.edit().putString("accounts_json", arr.toString()).apply()
     }
 
-    fun addSafSource(uri: Uri): SavedSource {
+    fun addSafSource(uri: Uri, addToHome: Boolean = true): SavedSource {
         runCatching {
             context.contentResolver.takePersistableUriPermission(
                 uri,
@@ -329,14 +331,16 @@ class LocalStorageRepository(private val context: Context) {
         val name = doc?.name?.takeIf { it.isNotBlank() }
             ?: uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')
             ?: "本地视频"
-        val current = loadSavedSources().filterNot { it.uriString == uri.toString() }.toMutableList()
         val added = SavedSource(uri.toString(), name, isSafTree = true)
-        current.add(0, added)
-        persistSources(current)
+        if (addToHome) {
+            val current = loadSavedSources().filterNot { it.uriString == uri.toString() }.toMutableList()
+            current.add(0, added)
+            persistSources(current)
+        }
         return added
     }
 
-    fun addWebDavSource(config: WebDavConfig): SavedSource {
+    fun addWebDavSource(config: WebDavConfig, addToHome: Boolean = true): SavedSource {
         val normalizedUrl = WebDavClient.normalizeUrl(config.url)
         val schemeEnd = normalizedUrl.indexOf("://") + 3
         val pathIdx = normalizedUrl.indexOf('/', startIndex = schemeEnd)
@@ -352,7 +356,8 @@ class LocalStorageRepository(private val context: Context) {
                 username = config.username.trim(),
                 password = config.password,
                 protocol = StorageProtocol.WEBDAV,
-            )
+            ),
+            addToHome = addToHome,
         )
     }
 
@@ -383,16 +388,21 @@ class LocalStorageRepository(private val context: Context) {
         return added
     }
 
+    data class SubfolderPinResult(
+        val addedCount: Int,
+        val totalSubfolders: Int,
+    )
+
     /**
      * 扫描指定目录的直接子文件夹并批量固定到首页（自然排序、自动去重、单次持久化）。
-     * 返回实际新增的子文件夹数量。
+     * 返回实际新增的子文件夹数与发现的子文件夹总数。
      */
     suspend fun pinDirectSubfolders(
         parentUriString: String,
         isSafTree: Boolean,
         accountId: String? = null,
         maxCount: Int = 50,
-    ): Int = withContext(Dispatchers.IO) {
+    ): SubfolderPinResult = withContext(Dispatchers.IO) {
         val cleanParent = if (parentUriString.startsWith("http://", true) || parentUriString.startsWith("https://", true)) {
             WebDavClient.normalizeUrl(parentUriString)
         } else {
@@ -402,7 +412,7 @@ class LocalStorageRepository(private val context: Context) {
             .getOrDefault(emptyList())
             .filter { it.isDirectory }
             .take(maxCount)
-        if (childDirs.isEmpty()) return@withContext 0
+        if (childDirs.isEmpty()) return@withContext SubfolderPinResult(addedCount = 0, totalSubfolders = 0)
 
         val current = loadSavedSources().toMutableList()
         val existingUris = current.mapTo(mutableSetOf()) { it.uriString }
@@ -429,7 +439,9 @@ class LocalStorageRepository(private val context: Context) {
                 accountId = childAccountId,
             )
         }
-        if (toAdd.isEmpty()) return@withContext 0
+        if (toAdd.isEmpty()) {
+            return@withContext SubfolderPinResult(addedCount = 0, totalSubfolders = childDirs.size)
+        }
 
         val parentIdx = current.indexOfFirst { it.uriString == cleanParent }
         if (parentIdx >= 0) {
@@ -438,7 +450,7 @@ class LocalStorageRepository(private val context: Context) {
             current.addAll(0, toAdd)
         }
         persistSources(current)
-        toAdd.size
+        SubfolderPinResult(addedCount = toAdd.size, totalSubfolders = childDirs.size)
     }
 
     fun authHeaderForUrl(url: String): String? {

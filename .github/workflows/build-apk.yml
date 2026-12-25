@@ -64,23 +64,86 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Prepare debug.keystore
+      - name: Prepare signing keystores (deterministic)
+        id: release_sign
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          if [ -s debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
-            echo "Restored debug.keystore from debug.keystore.base64"
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
+          set -euo pipefail
+
+          HAS_RELEASE_ANY=0
+          HAS_RELEASE_ALL=0
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] || [ -n "$RELEASE_STORE_PASSWORD" ] || [ -n "$RELEASE_KEY_PASSWORD" ]; then
+            HAS_RELEASE_ANY=1
+          fi
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
+            HAS_RELEASE_ALL=1
+          fi
+
+          if [ "$HAS_RELEASE_ANY" -eq 1 ] && [ "$HAS_RELEASE_ALL" -eq 0 ]; then
+            echo "::error::RELEASE_KEYSTORE_BASE64、RELEASE_STORE_PASSWORD、RELEASE_KEY_PASSWORD 配置不完整，请补全全部三个 Secrets 后重试（避免静默回退导致签名不一致）。"
+            exit 1
+          fi
+
+          # 1) 优先确定 Release 签名密钥
+          RELEASE_SRC=""
+          if [ "$HAS_RELEASE_ALL" -eq 1 ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n[:space:]' | base64 -d > "${{ github.workspace }}/my-upload-key.jks"
+            echo "KEYSTORE_PATH=${{ github.workspace }}/my-upload-key.jks" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$RELEASE_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
+            RELEASE_SRC="secret:RELEASE_KEYSTORE_BASE64"
+          fi
+
+          # 2) 确定 Debug 签名密钥（严禁随机 keytool -genkeypair）
+          DEBUG_SRC=""
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n[:space:]' | base64 -d > debug.keystore
+            DEBUG_SRC="secret:DEBUG_KEYSTORE_BASE64"
+          elif [ -s debug.keystore.base64 ]; then
+            tr -d '\r\n[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            DEBUG_SRC="repo:debug.keystore.base64"
+          elif [ "$HAS_RELEASE_ALL" -eq 1 ]; then
+            # 无 debug.keystore 时从正式密钥派生，确保 Debug/Release 签名完全一致且每次构建固定
+            rm -f debug.keystore
+            keytool -importkeystore \
+              -srckeystore "${{ github.workspace }}/my-upload-key.jks" \
+              -srcstorepass "$RELEASE_STORE_PASSWORD" \
+              -srcalias upload \
+              -srckeypass "$RELEASE_KEY_PASSWORD" \
+              -destkeystore debug.keystore \
+              -deststoretype PKCS12 \
+              -deststorepass android \
+              -destalias androiddebugkey \
+              -destkeypass android
+            DEBUG_SRC="derived:RELEASE_KEYSTORE_BASE64"
+          else
+            echo "::error::未找到固定签名密钥！请确保仓库根目录包含 debug.keystore.base64，或在 GitHub Secrets 中配置 RELEASE_KEYSTORE_BASE64 / RELEASE_STORE_PASSWORD / RELEASE_KEY_PASSWORD（或 DEBUG_KEYSTORE_BASE64）。已阻止随机生成临时密钥，以防每次构建签名不一致。"
+            exit 1
+          fi
+
+          # 3) 若未配置正式 Secrets，则复用同一个 debug.keystore（副本改别名为 upload）签发 Release APK
+          if [ -z "$RELEASE_SRC" ]; then
+            cp debug.keystore "${{ github.workspace }}/my-upload-key.jks"
+            keytool -changealias \
+              -keystore "${{ github.workspace }}/my-upload-key.jks" \
               -storepass android \
               -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            echo "Generated temporary debug.keystore"
+              -destalias upload \
+              -keypass android
+            echo "KEYSTORE_PATH=${{ github.workspace }}/my-upload-key.jks" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+            RELEASE_SRC="reused:${DEBUG_SRC}"
           fi
+
+          echo "debug_source=$DEBUG_SRC" >> "$GITHUB_OUTPUT"
+          echo "release_source=$RELEASE_SRC" >> "$GITHUB_OUTPUT"
+          echo "Debug keystore source: $DEBUG_SRC"
+          echo "Release keystore source: $RELEASE_SRC"
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --tests "com.example.LocalTvLogicTest" --tests "com.example.ExampleUnitTest" --console=plain
@@ -88,60 +151,44 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --console=plain
 
-      - name: Prepare release signing keystore
-        id: release_sign
-        env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: |
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "${{ github.workspace }}/my-upload-key.jks"
-            echo "KEYSTORE_PATH=${{ github.workspace }}/my-upload-key.jks" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$RELEASE_STORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "mode=secret" >> "$GITHUB_OUTPUT"
-          else
-            # 复用仓库内先前编译使用的 debug.keystore（副本改别名为 upload），确保与之前安装的 APK 签名完全一致，可覆盖升级
-            if [ -f debug.keystore ]; then
-              cp debug.keystore "${{ github.workspace }}/my-upload-key.jks"
-              keytool -changealias \
-                -keystore "${{ github.workspace }}/my-upload-key.jks" \
-                -storepass android \
-                -alias androiddebugkey \
-                -destalias upload \
-                -keypass android
-              echo "KEYSTORE_PATH=${{ github.workspace }}/my-upload-key.jks" >> "$GITHUB_ENV"
-              echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
-              echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
-              echo "mode=debug_reused" >> "$GITHUB_OUTPUT"
-              {
-                echo "### 签名说明"
-                echo "未配置自定义 Release Secrets，已自动复用仓库内 \`debug.keystore.base64\`（与之前编译相同的签名证书）签发 Release APK，可直接覆盖安装升级。"
-                echo "如需上架应用商店，请生成正式发布密钥并在 GitHub Secrets 中配置 \`RELEASE_KEYSTORE_BASE64\`、\`RELEASE_STORE_PASSWORD\`、\`RELEASE_KEY_PASSWORD\`（alias 为 \`upload\`）。"
-              } >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "::error::Neither release secrets nor debug.keystore found for signing."
-              exit 1
-            fi
-          fi
-
       - name: Build Release APK (R8 shrunk)
         run: ./gradlew :app:assembleRelease --console=plain
 
-      - name: Record APK sizes in summary
+      - name: Verify & record APK sizes and signing fingerprints
         run: |
-          {
-            echo "### 构建产物大小"
-            echo "| APK | 大小 |"
-            echo "| --- | --- |"
-            if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-              echo "| \`app-release.apk\` (R8 压缩) | $(du -h app/build/outputs/apk/release/app-release.apk | cut -f1) |"
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+
+          get_sha256() {
+            local apk="$1"
+            if [ -n "$APKSIGNER" ] && [ -f "$apk" ]; then
+              "$APKSIGNER" verify --print-certs "$apk" 2>/dev/null | awk -F': ' '/certificate SHA-256 digest/{print $2; exit}'
             fi
-            if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
-              echo "| \`app-debug.apk\` | $(du -h app/build/outputs/apk/debug/app-debug.apk | cut -f1) |"
+          }
+
+          REL_APK="app/build/outputs/apk/release/app-release.apk"
+          DBG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          REL_SHA="$(get_sha256 "$REL_APK")"
+          DBG_SHA="$(get_sha256 "$DBG_APK")"
+
+          {
+            echo "### 构建产物与签名指纹"
+            echo "| APK | 大小 | 签名来源 | 证书 SHA-256 |"
+            echo "| --- | --- | --- | --- |"
+            if [ -f "$REL_APK" ]; then
+              echo "| \`app-release.apk\` (R8 压缩) | $(du -h "$REL_APK" | cut -f1) | \`${{ steps.release_sign.outputs.release_source }}\` | \`${REL_SHA:-unknown}\` |"
+            fi
+            if [ -f "$DBG_APK" ]; then
+              echo "| \`app-debug.apk\` | $(du -h "$DBG_APK" | cut -f1) | \`${{ steps.release_sign.outputs.debug_source }}\` | \`${DBG_SHA:-unknown}\` |"
+            fi
+            if [ -n "$REL_SHA" ] && [ -n "$DBG_SHA" ] && [ "$REL_SHA" != "$DBG_SHA" ]; then
+              echo ""
+              echo "> **注意**：当前 Debug 与 Release 使用了不同的签名证书（请勿跨版本混装）。"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Release SHA-256: ${REL_SHA:-unknown}"
+          echo "Debug   SHA-256: ${DBG_SHA:-unknown}"
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4

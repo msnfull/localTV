@@ -19,7 +19,7 @@
   - **WebDAV**：基于 OkHttp 实现 `PROPFIND` 目录遍历，支持中文路径解码、XXE 防护，并在 301/302/307/308 跨域跳转 CDN 时自动剥离 `Authorization` 头。
   - **Alist / OpenList**：自动识别协议并挂载目录。
   - **夸克网盘（TV 扫码）**：参考 OpenList `quark_uc_tv` 方案，支持手机夸克 App 扫码登录、Token 自动续期，以及 `download`（原画直链）与 `streaming`（转码流畅）双模式切换。
-  - **自动添加子文件夹**：在各来源最终确认添加前提供「自动添加子文件夹」复选框（默认关闭），按需批量导入子目录。
+  - **自动添加子文件夹**：在各来源最终确认添加前提供「自动添加子文件夹」复选框（默认关闭）；勾选后仅批量添加直接子文件夹、不添加父文件夹（若该目录无子文件夹则回退添加当前文件夹）。
 
 - **智能缩略图与观看记录**
   - 本地视频支持「智能避开黑屏帧」（22% / 38% / 55% / 72% 多点采样）与「快速单帧」两种模式。
@@ -95,11 +95,11 @@ app/src/main/java/com/example/
 
 ### 签名说明
 
-- 默认情况下，若未配置 Secrets，工作流会自动复用仓库中的 `debug.keystore.base64` 签发 Release APK，确保与先前编译安装的版本签名一致、可直接覆盖升级。
-- 如需使用自定义正式签名密钥（例如用于商店发布），请在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中配置以下 Secrets（密钥别名需为 `upload`）：
-  - `RELEASE_KEYSTORE_BASE64`
-  - `RELEASE_STORE_PASSWORD`
-  - `RELEASE_KEY_PASSWORD`
+- 工作流已禁用随机生成临时密钥，并在每次构建的 **Summary** 中输出 `app-debug.apk` 与 `app-release.apk` 的证书 **SHA-256 指纹**与签名来源，确保每次构建签名一致、可直接覆盖升级。
+- 签名优先级：
+  1. 若配置了 `RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_PASSWORD`（别名需为 `upload`），使用该正式密钥签发 Release APK（配置不完整时会直接报错，避免静默回退）。
+  2. Debug 密钥优先读取 `DEBUG_KEYSTORE_BASE64` Secret，其次读取仓库根目录的 `debug.keystore.base64`，再次在缺失时从上述 `RELEASE_*` 正式密钥派生；若全部缺失则直接终止构建。
+  3. 未配置 `RELEASE_*` Secrets 时，Release APK 自动复用同一个 `debug.keystore`（副本改别名为 `upload`）签名。
 
 ---
 

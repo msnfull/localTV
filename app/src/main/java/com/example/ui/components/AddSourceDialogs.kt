@@ -208,7 +208,7 @@ internal fun AutoAddSubfoldersCheckbox(
                 maxLines = 1,
             )
             Text(
-                text = if (checked) "（同时添加直接子文件夹）" else "（默认仅添加当前文件夹）",
+                text = if (checked) "（仅添加直接子文件夹，不含父文件夹）" else "（默认仅添加当前文件夹）",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -542,7 +542,7 @@ fun TvSubfolderPickerDialog(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (autoAddSubfolders) "添加「${current.name}」及直接子文件夹到首页"
+                                text = if (autoAddSubfolders) "仅添加「${current.name}」的直接子文件夹到首页"
                                 else "添加当前文件夹「${current.name}」到首页",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onPrimary,

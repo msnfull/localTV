@@ -175,17 +175,23 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
 
     fun addSafFolder(uri: Uri, autoAddSubfolders: Boolean = false) {
         viewModelScope.launch {
-            val source = repository.addSafSource(uri)
-            val subCount = if (autoAddSubfolders) {
+            val source = repository.addSafSource(uri, addToHome = !autoAddSubfolders)
+            val result = if (autoAddSubfolders) {
                 repository.pinDirectSubfolders(source.uriString, isSafTree = true)
-            } else 0
+            } else null
+            if (autoAddSubfolders && result != null && result.totalSubfolders == 0) {
+                repository.addPinnedFolderSource(source.uriString, source.displayName, isSafTree = true)
+            }
             refreshHome()
             showToast(
-                if (autoAddSubfolders && subCount > 0) "已添加「${source.displayName}」及 $subCount 个子文件夹"
-                else if (autoAddSubfolders) "已添加文件夹：${source.displayName}（无子文件夹）"
-                else "已添加文件夹：${source.displayName}"
+                when {
+                    result != null && result.addedCount > 0 -> "已添加 ${result.addedCount} 个子文件夹"
+                    result != null && result.totalSubfolders > 0 -> "所有子文件夹已在首页（共 ${result.totalSubfolders} 个）"
+                    result != null -> "未发现子文件夹，已仅添加：${source.displayName}"
+                    else -> "已添加文件夹：${source.displayName}"
+                }
             )
-            if (!autoAddSubfolders || subCount == 0) {
+            if (!autoAddSubfolders || (result != null && result.totalSubfolders == 0)) {
                 openRootSource(source)
             }
         }
@@ -203,20 +209,32 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         autoAddSubfolders: Boolean = false,
     ) {
         val isUpdate = _uiState.value.storageAccounts.any { it.id == account.id }
-        val source = repository.saveStorageAccount(account)
-        if (!isUpdate && autoAddSubfolders) {
+        val skipParent = !isUpdate && autoAddSubfolders
+        val source = repository.saveStorageAccount(account, addToHome = !skipParent)
+        if (skipParent) {
             viewModelScope.launch {
-                val subCount = repository.pinDirectSubfolders(
+                val result = repository.pinDirectSubfolders(
                     parentUriString = source.uriString,
                     isSafTree = false,
                     accountId = source.accountId,
                 )
+                if (result.totalSubfolders == 0) {
+                    repository.addPinnedFolderSource(
+                        uriString = source.uriString,
+                        displayName = source.displayName,
+                        isSafTree = false,
+                        accountId = source.accountId,
+                    )
+                }
                 refreshHome()
                 showToast(
-                    if (subCount > 0) "已添加「${source.displayName}」及 $subCount 个子文件夹"
-                    else "已添加存储空间：${source.displayName}（无子文件夹）"
+                    when {
+                        result.addedCount > 0 -> "已添加 ${result.addedCount} 个子文件夹"
+                        result.totalSubfolders > 0 -> "所有子文件夹已在首页（共 ${result.totalSubfolders} 个）"
+                        else -> "未发现子文件夹，已仅添加：${source.displayName}"
+                    }
                 )
-                if (openAfterSave && subCount == 0) openRootSource(source)
+                if (openAfterSave && result.totalSubfolders == 0) openRootSource(source)
             }
         } else {
             refreshHome()
@@ -265,20 +283,32 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
 
     fun addWebDavFolder(config: WebDavConfig, autoAddSubfolders: Boolean = false) {
         viewModelScope.launch {
-            val source = repository.addWebDavSource(config)
-            val subCount = if (autoAddSubfolders) {
+            val source = repository.addWebDavSource(config, addToHome = !autoAddSubfolders)
+            val result = if (autoAddSubfolders) {
                 repository.pinDirectSubfolders(
                     parentUriString = source.uriString,
                     isSafTree = false,
                     accountId = source.accountId,
                 )
-            } else 0
+            } else null
+            if (autoAddSubfolders && result != null && result.totalSubfolders == 0) {
+                repository.addPinnedFolderSource(
+                    uriString = source.uriString,
+                    displayName = source.displayName,
+                    isSafTree = false,
+                    accountId = source.accountId,
+                )
+            }
             refreshHome()
             showToast(
-                if (autoAddSubfolders && subCount > 0) "已挂载「${source.displayName}」及 $subCount 个子文件夹"
-                else "已挂载 WebDAV：${source.displayName}"
+                when {
+                    result != null && result.addedCount > 0 -> "已挂载 ${result.addedCount} 个子文件夹"
+                    result != null && result.totalSubfolders > 0 -> "所有子文件夹已在首页（共 ${result.totalSubfolders} 个）"
+                    result != null -> "未发现子文件夹，已仅挂载：${source.displayName}"
+                    else -> "已挂载 WebDAV：${source.displayName}"
+                }
             )
-            if (!autoAddSubfolders || subCount == 0) {
+            if (!autoAddSubfolders || (result != null && result.totalSubfolders == 0)) {
                 openRootSource(source)
             }
         }
@@ -291,20 +321,27 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         autoAddSubfolders: Boolean = false,
     ) {
         viewModelScope.launch {
-            val source = repository.addPinnedFolderSource(uriString, displayName, isSafTree)
-            val subCount = if (autoAddSubfolders) {
-                repository.pinDirectSubfolders(
-                    parentUriString = source.uriString,
+            if (autoAddSubfolders) {
+                val result = repository.pinDirectSubfolders(
+                    parentUriString = uriString,
                     isSafTree = isSafTree,
-                    accountId = source.accountId,
                 )
-            } else 0
-            refreshHome()
-            showToast(
-                if (autoAddSubfolders && subCount > 0) "已固定「${source.displayName}」及 $subCount 个子文件夹"
-                else if (autoAddSubfolders) "已固定到首页：${source.displayName}（无子文件夹）"
-                else "已固定到首页：${source.displayName}"
-            )
+                if (result.totalSubfolders == 0) {
+                    repository.addPinnedFolderSource(uriString, displayName, isSafTree)
+                }
+                refreshHome()
+                showToast(
+                    when {
+                        result.addedCount > 0 -> "已固定 ${result.addedCount} 个子文件夹"
+                        result.totalSubfolders > 0 -> "所有子文件夹已在首页（共 ${result.totalSubfolders} 个）"
+                        else -> "未发现子文件夹，已仅固定：$displayName"
+                    }
+                )
+            } else {
+                val source = repository.addPinnedFolderSource(uriString, displayName, isSafTree)
+                refreshHome()
+                showToast("已固定到首页：${source.displayName}")
+            }
         }
     }
 
