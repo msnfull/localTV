@@ -45,7 +45,6 @@ import com.example.core.PlayerSettings
 import com.example.core.RemoteThumbPolicy
 import com.example.core.ThumbMode
 import com.example.core.formatFileSize
-import com.example.ui.theme.liquidGlassSurface
 
 /**
  * 纯 TV 遥控器优化设置窗：
@@ -70,19 +69,10 @@ fun SettingsDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = Color.Transparent,
-            modifier = Modifier
-                .fillMaxWidth()
-                .liquidGlassSurface(
-                    shape = RoundedCornerShape(26.dp),
-                    topTint = Color(0x3CF0F8FF),
-                    midTint = Color(0xD40C1B30),
-                    bottomTint = Color(0xEC06101E),
-                    edgeWidth = 1.dp,
-                    edgeBrightAlpha = 0.48f,
-                    edgeMidAlpha = 0.18f,
-                ),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier

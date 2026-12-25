@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -60,7 +61,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -102,13 +102,7 @@ import com.example.ui.components.VideoListRow
 import com.example.ui.components.rememberVideoThumbnail
 import com.example.ui.components.tvFocusable
 import com.example.ui.components.videoMenuActions
-import com.example.ui.theme.AerialAmbientBackground
-import com.example.ui.theme.GlassRimCyan
-import com.example.ui.theme.IcePrimary
 import com.example.ui.theme.WatchedGreen
-import com.example.ui.theme.liquidGlassPill
-import com.example.ui.theme.liquidGlassShelf
-import com.example.ui.theme.liquidGlassSurface
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -147,6 +141,8 @@ fun BrowserScreen(
     onSetShowSortDialog: (Boolean) -> Unit,
     onSelectSortMode: (SortMode) -> Unit,
     onRefreshThumbs: () -> Unit,
+    onRefreshFolderCovers: () -> Unit = onRefreshThumbs,
+    onRefreshSingleFolderCover: (SavedSource) -> Unit = { onRefreshThumbs() },
     onRefreshSingleThumb: (MediaEntry) -> Unit,
     onOpenContextMenu: (ContextDialogTarget) -> Unit,
     onDismissContextMenu: () -> Unit,
@@ -182,39 +178,20 @@ fun BrowserScreen(
         else onNavigateUp()
     }
 
-    val useBlurredBackdrop = !state.isAtRoot ||
-        state.showSettings ||
-        showStorageManager ||
-        showAddSourceMenu ||
-        showSubfolderPicker ||
-        state.contextDialogTarget != null ||
-        state.keyframePreviewEntry != null ||
-        state.showSortDialog
-
-    AerialAmbientBackground(useBlurredLayer = useBlurredBackdrop) {
     Scaffold(
-        containerColor = Color.Transparent,
+        containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 24.dp),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(22.dp),
-                            topTint = Color(0x34F0F8FF),
-                            midTint = Color(0x7A0C1B30),
-                            bottomTint = Color(0x96071324),
-                            edgeWidth = 1.dp,
-                            edgeBrightAlpha = 0.44f,
-                            edgeMidAlpha = 0.16f,
-                        )
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -230,18 +207,14 @@ fun BrowserScreen(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .border(
-                                    width = 1.dp,
-                                    color = Color.White.copy(alpha = 0.38f),
-                                    shape = RoundedCornerShape(10.dp),
-                                ),
+                                .background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_localtv_glass_fg),
+                            Icon(
+                                imageVector = LocalIcons.Movie,
                                 contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -264,15 +237,15 @@ fun BrowserScreen(
                         )
                         if (state.isAtRoot) {
                             Surface(
-                                color = Color.White.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(6.dp),
                             ) {
                                 Text(
                                     text = state.settings.thumbMode.label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = IcePrimary,
+                                    color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 )
                             }
                             Icon(
@@ -382,10 +355,11 @@ fun BrowserScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 10.dp)
+                            .padding(bottom = 10.dp)
                             .testTag("search_input"),
                     )
                 }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.07f), thickness = 0.8.dp)
             }
         },
     ) { innerPadding ->
@@ -408,6 +382,7 @@ fun BrowserScreen(
                     onAddFolder = { showAddSourceMenu = true },
                     onOpenSource = onOpenSource,
                     onMenuSource = { src -> onOpenContextMenu(ContextDialogTarget.FolderSource(src)) },
+                    onRefreshFolderCovers = onRefreshFolderCovers,
                     onPlayContinue = onPlayContinue,
                     onRemoveContinue = onRemoveContinue,
                 )
@@ -427,7 +402,6 @@ fun BrowserScreen(
                 )
             }
         }
-    }
     }
 
     // TV 菜单键：排序弹窗
@@ -504,8 +478,8 @@ fun BrowserScreen(
                         )
                     }
                     add(
-                        TvDialogAction("刷新缩略图", Icons.Outlined.Refresh) {
-                            onRefreshThumbs()
+                        TvDialogAction("刷新此文件夹封面", Icons.Outlined.Refresh) {
+                            onRefreshSingleFolderCover(src)
                         }
                     )
                     if (isRemovable || isAccountRoot) {
@@ -686,38 +660,45 @@ private fun TvHeaderChip(
     primary: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(999.dp)
+    val shape = RoundedCornerShape(10.dp)
+    val bgColor = when {
+        focused -> MaterialTheme.colorScheme.primary
+        primary -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
     val fgColor = when {
-        focused -> Color(0xFF041423)
-        primary -> Color(0xFFEAF7FF)
+        focused -> MaterialTheme.colorScheme.onPrimary
+        primary -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onBackground
     }
+    val iconColor = when {
+        focused -> MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.primary
+    }
 
-    Box(
+    Surface(
         modifier = modifier
             .tvFocusable(
                 shape = shape,
-                focusedScale = 1.05f,
-                borderWidth = 1.8.dp,
+                focusedScale = 1.04f,
+                borderWidth = 2.dp,
                 onFocusStateChange = { focused = it },
                 onClick = onClick,
             )
-            .liquidGlassPill(
-                shape = shape,
-                focused = focused,
-                highlighted = primary,
-            )
+            .clip(shape)
             .clickable(onClick = onClick),
+        shape = shape,
+        color = bgColor,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = fgColor,
+                tint = iconColor,
                 modifier = Modifier.size(15.dp),
             )
             Text(
@@ -738,6 +719,7 @@ private fun HomeContent(
     onAddFolder: () -> Unit,
     onOpenSource: (SavedSource) -> Unit,
     onMenuSource: (SavedSource) -> Unit,
+    onRefreshFolderCovers: () -> Unit,
     onPlayContinue: (PlaybackProgress) -> Unit,
     onRemoveContinue: (String) -> Unit,
 ) {
@@ -771,7 +753,8 @@ private fun HomeContent(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlassShelf(shape = RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surface)
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                 ) {
                     Row(
@@ -787,13 +770,13 @@ private fun HomeContent(
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         Surface(
-                            color = Color.White.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(6.dp),
                         ) {
                             Text(
                                 text = if (state.settings.continueWatchingPerFolderOnly) "每文件夹最后播放" else "全部最近视频",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = IcePrimary,
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
@@ -862,22 +845,30 @@ private fun HomeContent(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (allSources.isNotEmpty()) {
+                    TvHeaderChip(
+                        icon = Icons.Outlined.Refresh,
+                        label = "刷新封面",
+                        onClick = onRefreshFolderCovers,
+                        modifier = Modifier.testTag("refresh_folder_covers_button"),
+                    )
+                }
             }
         }
 
         if (allSources.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = Color.Transparent,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
                         .fillMaxWidth()
                         .tvFocusable(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(16.dp),
                             focusedScale = 1.02f,
                             onClick = onAddFolder,
                         )
-                        .liquidGlassShelf(shape = RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable(onClick = onAddFolder)
                         .then(if (state.continueWatching.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier),
                 ) {
@@ -890,7 +881,7 @@ private fun HomeContent(
                         Icon(
                             imageVector = LocalIcons.FolderOpen,
                             contentDescription = null,
-                            tint = IcePrimary.copy(alpha = 0.85f),
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
                             modifier = Modifier.size(44.dp),
                         )
                         Spacer(Modifier.height(10.dp))
@@ -913,7 +904,7 @@ private fun HomeContent(
                     thumbEngine = thumbEngine,
                     thumbMode = state.settings.thumbMode,
                     refreshVersion = state.thumbRefreshVersion,
-                    snapshotVersion = preview?.coverVideo?.key?.let { state.snapshotVersions[it] } ?: 0,
+                    snapshotVersion = state.folderCoverRefreshVersions[src.uriString] ?: 0,
                     onClick = { onOpenSource(src) },
                     onMenuAction = { onMenuSource(src) },
                     modifier = when {
@@ -965,37 +956,29 @@ private fun ContinueWatchingCard(
         snapshotVersion = snapshotVersion,
     )
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     Surface(
         modifier = modifier
             .tvFocusable(
                 shape = shape,
-                focusedScale = 1.05f,
+                focusedScale = 1.045f,
                 onFocusStateChange = { focused = it },
                 onClick = onClick,
                 onMenuOrLongPress = onMenuAction,
             )
-            .liquidGlassSurface(
-                shape = shape,
-                topTint = if (focused) Color(0x42F0FAFF) else Color(0x28E2F2FF),
-                midTint = if (focused) Color(0xB8142C4A) else Color(0x8A0D1B30),
-                bottomTint = if (focused) Color(0xD40B1B30) else Color(0xA8071222),
-                edgeWidth = 0.9.dp,
-                edgeBrightAlpha = if (focused) 0.56f else 0.30f,
-                edgeMidAlpha = 0.14f,
-            )
+            .clip(shape)
             .clickable(onClick = onClick)
             .testTag("continue_watching_card"),
         shape = shape,
-        color = Color.Transparent,
+        color = if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .background(Color(0x550A1628)),
+                    .background(MaterialTheme.colorScheme.surface),
             ) {
                 if (thumb?.bitmap != null) {
                     Image(
@@ -1028,14 +1011,13 @@ private fun ContinueWatchingCard(
                         .align(Alignment.Center)
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color(0x78071424))
-                        .border(1.2.dp, Color.White.copy(alpha = if (focused) 0.85f else 0.45f), CircleShape),
+                        .background(Color(0x99000000)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = if (focused) IcePrimary else Color.White,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -1044,22 +1026,20 @@ private fun ContinueWatchingCard(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(6.dp),
-                    contentColor = IcePrimary,
+                    contentColor = MaterialTheme.colorScheme.primary,
                 )
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .height(3.5.dp)
+                        .height(3.dp)
                         .background(Color(0x66000000))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progress.percent.coerceIn(1, 100) / 100f)
-                            .height(3.5.dp)
-                            .background(
-                                Brush.horizontalGradient(listOf(IcePrimary, GlassRimCyan))
-                            )
+                            .height(3.dp)
+                            .background(MaterialTheme.colorScheme.primary)
                     )
                 }
             }
@@ -1067,7 +1047,7 @@ private fun ContinueWatchingCard(
                 Text(
                     text = progress.title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (focused) IcePrimary else MaterialTheme.colorScheme.onBackground,
+                    color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

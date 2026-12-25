@@ -53,7 +53,6 @@ import com.example.core.QuarkTvClient
 import com.example.core.StorageAccount
 import com.example.core.StorageProtocol
 import com.example.ui.theme.WatchedGreen
-import com.example.ui.theme.liquidGlassSurface
 import kotlinx.coroutines.delay
 import java.util.UUID
 
@@ -180,20 +179,12 @@ fun QuarkQrLoginDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = Color.Transparent,
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth(0.76f)
-                .padding(16.dp)
-                .liquidGlassSurface(
-                    shape = RoundedCornerShape(26.dp),
-                    topTint = Color(0x3CF0F8FF),
-                    midTint = Color(0xD40C1B30),
-                    bottomTint = Color(0xEC06101E),
-                    edgeWidth = 1.dp,
-                    edgeBrightAlpha = 0.48f,
-                    edgeMidAlpha = 0.18f,
-                ),
+                .padding(16.dp),
         ) {
             Row(
                 modifier = Modifier

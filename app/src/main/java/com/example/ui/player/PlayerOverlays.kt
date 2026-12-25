@@ -92,11 +92,7 @@ import com.example.ui.components.LocalIcons
 import com.example.ui.components.ThumbBadge
 import com.example.ui.components.rememberVideoThumbnail
 import com.example.ui.components.tvFocusable
-import com.example.ui.theme.GlassRimCyan
-import com.example.ui.theme.IcePrimary
 import com.example.ui.theme.WatchedGreen
-import com.example.ui.theme.liquidGlassPill
-import com.example.ui.theme.liquidGlassSurface
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -136,19 +132,10 @@ fun GestureHudOverlay(
             state?.let { hud ->
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = Color.Transparent,
+                    color = Color(0xCC161B22),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 42.dp)
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(999.dp),
-                            topTint = Color(0x40F0F8FF),
-                            midTint = Color(0xBD0B1A2E),
-                            bottomTint = Color(0xD806101E),
-                            edgeWidth = 1.dp,
-                            edgeBrightAlpha = 0.46f,
-                            edgeMidAlpha = 0.18f,
-                        ),
+                        .padding(top = 42.dp),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
@@ -186,17 +173,8 @@ fun GestureHudOverlay(
                     GestureHudType.SPEED_BOOST -> LocalIcons.FastForward
                 }
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier.liquidGlassSurface(
-                        shape = RoundedCornerShape(22.dp),
-                        topTint = Color(0x40F0F8FF),
-                        midTint = Color(0xBD0B1A2E),
-                        bottomTint = Color(0xD806101E),
-                        edgeWidth = 1.dp,
-                        edgeBrightAlpha = 0.46f,
-                        edgeMidAlpha = 0.18f,
-                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xCC161B22),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
@@ -253,17 +231,8 @@ fun BufferingIndicatorOverlay(
         modifier = modifier,
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = Color.Transparent,
-            modifier = Modifier.liquidGlassSurface(
-                shape = RoundedCornerShape(22.dp),
-                topTint = Color(0x40F0F8FF),
-                midTint = Color(0xBD0B1A2E),
-                bottomTint = Color(0xD806101E),
-                edgeWidth = 1.dp,
-                edgeBrightAlpha = 0.46f,
-                edgeMidAlpha = 0.18f,
-            ),
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xCC161B22),
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
@@ -340,10 +309,10 @@ fun TouchLockOverlayButton(
     ) {
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color.Transparent,
+            color = Color(0xCC161B22),
             modifier = Modifier
                 .minimumInteractiveComponentSize()
-                .liquidGlassPill(shape = RoundedCornerShape(999.dp), focused = false, highlighted = false)
+                .clip(RoundedCornerShape(999.dp))
                 .clickable(onClick = onUnlock)
                 .testTag("player_unlock_button"),
         ) {
@@ -456,7 +425,7 @@ private fun TouchSeekBar(
                     .fillMaxWidth(progressFraction)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(4.dp))
-                    .background(Brush.horizontalGradient(listOf(IcePrimary, GlassRimCyan))),
+                    .background(MaterialTheme.colorScheme.primary),
             )
         }
         if (durationMs > 0L) {
@@ -467,8 +436,7 @@ private fun TouchSeekBar(
                     .offset { IntOffset(rawOffset.roundToInt(), 0) }
                     .size(thumbSize)
                     .clip(CircleShape)
-                    .background(if (dragging) Color.White else IcePrimary)
-                    .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                    .background(if (dragging) Color.White else MaterialTheme.colorScheme.primary),
             )
         }
     }
@@ -483,10 +451,10 @@ private fun OsdPillButton(
 ) {
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = Color.Transparent,
+        color = Color(0xBF1C2128),
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .liquidGlassPill(shape = RoundedCornerShape(999.dp), focused = false, highlighted = false)
+            .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -1073,17 +1041,19 @@ private fun DrawerActionChip(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(999.dp)
-    Box(
+    val shape = RoundedCornerShape(10.dp)
+    Surface(
+        shape = shape,
+        color = if (focused) MaterialTheme.colorScheme.primary else Color(0xCC1C2128),
         modifier = Modifier
             .tvFocusable(
                 shape = shape,
-                focusedScale = 1.06f,
-                borderWidth = 1.8.dp,
+                focusedScale = 1.05f,
+                borderWidth = 2.dp,
                 onFocusStateChange = { focused = it },
                 onClick = onClick,
             )
-            .liquidGlassPill(shape = shape, focused = focused, highlighted = false)
+            .clip(shape)
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -1131,7 +1101,7 @@ fun PanelOptionRow(
         color = when {
             focused -> MaterialTheme.colorScheme.primary
             selected -> MaterialTheme.colorScheme.primaryContainer
-            else -> Color(0x80222B3B)
+            else -> Color(0x801F242D)
         },
     ) {
         Text(
@@ -1251,20 +1221,12 @@ fun SidePanelOverlay(
                 ),
         ) {
             Surface(
-                color = Color.Transparent,
+                shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+                color = Color(0xF0161B22),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .widthIn(min = 320.dp, max = 380.dp)
                     .fillMaxHeight()
-                    .liquidGlassSurface(
-                        shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
-                        topTint = Color(0x3CF0F8FF),
-                        midTint = Color(0xD40C1B30),
-                        bottomTint = Color(0xEC06101E),
-                        edgeWidth = 1.dp,
-                        edgeBrightAlpha = 0.44f,
-                        edgeMidAlpha = 0.16f,
-                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1329,18 +1291,8 @@ fun AutoNextCountdownBanner(
     ) {
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color.Transparent,
-            modifier = Modifier
-                .liquidGlassSurface(
-                    shape = RoundedCornerShape(999.dp),
-                    topTint = Color(0x40F0F8FF),
-                    midTint = Color(0xC90B1A2E),
-                    bottomTint = Color(0xE006101E),
-                    edgeWidth = 1.dp,
-                    edgeBrightAlpha = 0.48f,
-                    edgeMidAlpha = 0.18f,
-                )
-                .clickable(onClick = onPlayNextNow),
+            color = Color(0xD9161B22),
+            modifier = Modifier.clickable(onClick = onPlayNextNow),
         ) {
             Row(
                 modifier = Modifier.padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),

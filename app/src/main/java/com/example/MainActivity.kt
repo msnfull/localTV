@@ -2,9 +2,11 @@ package com.example
 
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -30,7 +32,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+        )
         handleIncomingVideoIntent(intent)
 
         setContent {
@@ -130,6 +135,8 @@ class MainActivity : ComponentActivity() {
                         onSetShowSortDialog = viewModel::setShowSortDialog,
                         onSelectSortMode = viewModel::setSortMode,
                         onRefreshThumbs = viewModel::refreshThumbnails,
+                        onRefreshFolderCovers = { viewModel.refreshAllFolderCovers(showProgressToast = true) },
+                        onRefreshSingleFolderCover = viewModel::refreshFolderCover,
                         onRefreshSingleThumb = viewModel::refreshSingleThumb,
                         onOpenContextMenu = viewModel::openContextMenu,
                         onDismissContextMenu = viewModel::dismissContextMenu,

@@ -20,7 +20,6 @@ import com.example.core.ViewMode
 import com.example.core.WebDavClient
 import com.example.core.WebDavConfig
 import com.example.core.extensionOf
-import com.example.core.isUriUnderSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,6 +56,7 @@ data class BrowserUiState(
     val cacheSizeBytes: Long = 0L,
     val thumbRefreshVersion: Int = 0,
     val snapshotVersions: Map<String, Int> = emptyMap(),
+    val folderCoverRefreshVersions: Map<String, Int> = emptyMap(),
     val activePlayerSession: PlayerSession? = null,
     val keyframePreviewEntry: MediaEntry? = null,
     val contextDialogTarget: ContextDialogTarget? = null,
@@ -85,6 +85,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
     private val _uiState = MutableStateFlow(BrowserUiState())
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
     private var folderPreviewJob: Job? = null
+    private var folderCoverRefreshJob: Job? = null
 
     init {
         thumbEngine.authHeaderProvider = repository::authHeaderForUrl
@@ -104,45 +105,10 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         val hasAppVideos = repository.hasVideosInAppStorage()
         val cacheBytes = thumbEngine.getDiskCacheSizeBytes()
         val allSources = saved + appDirs
-        val instantPreviews = buildMap<String, LocalStorageRepository.FolderPreview> {
+        val keptPreviews = buildMap<String, LocalStorageRepository.FolderPreview> {
             val prev = _uiState.value.folderPreviews
             for (src in allSources) {
-                val existing = prev[src.uriString]
-                val latestProg = progressMap.values
-                    .filter { isUriUnderSource(it.parentUriString ?: it.uriString, src) }
-                    .maxByOrNull { it.lastPlayedAt }
-                if (existing != null) {
-                    val cover = latestProg?.let { p ->
-                        MediaEntry(
-                            key = p.key,
-                            name = p.title,
-                            uriString = p.uriString,
-                            isDirectory = false,
-                            sizeBytes = p.sizeBytes,
-                            lastModified = p.lastModified,
-                            extension = extensionOf(p.title).uppercase(),
-                            remoteThumbUrl = p.remoteThumbUrl,
-                        )
-                    } ?: existing.coverVideo
-                    put(src.uriString, existing.copy(coverVideo = cover))
-                } else if (latestProg != null) {
-                    put(
-                        src.uriString,
-                        LocalStorageRepository.FolderPreview(
-                            coverVideo = MediaEntry(
-                                key = latestProg.key,
-                                name = latestProg.title,
-                                uriString = latestProg.uriString,
-                                isDirectory = false,
-                                sizeBytes = latestProg.sizeBytes,
-                                lastModified = latestProg.lastModified,
-                                extension = extensionOf(latestProg.title).uppercase(),
-                                remoteThumbUrl = latestProg.remoteThumbUrl,
-                            ),
-                            summary = "",
-                        )
-                    )
-                }
+                prev[src.uriString]?.let { put(src.uriString, it) }
             }
         }
         _uiState.update {
@@ -152,26 +118,20 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
                 storageAccounts = accounts,
                 progressMap = progressMap,
                 continueWatching = continueList,
-                folderPreviews = instantPreviews,
+                folderPreviews = keptPreviews,
                 settings = settings,
                 cacheSizeBytes = cacheBytes,
                 hasAppStorageVideos = hasAppVideos,
             )
         }
-        loadFolderPreviews(allSources, progressMap)
+        loadFolderPreviews(allSources)
     }
 
-    private fun loadFolderPreviews(
-        sources: List<SavedSource>,
-        progressMap: Map<String, PlaybackProgress>,
-    ) {
+    private fun loadFolderPreviews(sources: List<SavedSource>) {
         folderPreviewJob?.cancel()
         folderPreviewJob = viewModelScope.launch {
             for (src in sources) {
-                val latestProg = progressMap.values
-                    .filter { isUriUnderSource(it.parentUriString ?: it.uriString, src) }
-                    .maxByOrNull { it.lastPlayedAt }
-                val preview = repository.scanFolderPreview(src, latestProg)
+                val preview = repository.scanFolderPreview(src)
                 _uiState.update { state ->
                     state.copy(folderPreviews = state.folderPreviews + (src.uriString to preview))
                 }
@@ -560,30 +520,10 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         repository.saveProgress(progress)
         _uiState.update { state ->
             val newMap = state.progressMap.toMutableMap().apply { put(progress.key, progress) }
-            val allSources = state.savedSources + state.appSources
-            val coverEntry = MediaEntry(
-                key = progress.key,
-                name = progress.title,
-                uriString = progress.uriString,
-                isDirectory = false,
-                sizeBytes = progress.sizeBytes,
-                lastModified = progress.lastModified,
-                extension = extensionOf(progress.title).uppercase(),
-                remoteThumbUrl = progress.remoteThumbUrl,
-            )
-            val updatedPreviews = state.folderPreviews.toMutableMap()
-            for (src in allSources) {
-                if (isUriUnderSource(progress.parentUriString ?: progress.uriString, src)) {
-                    val existing = updatedPreviews[src.uriString]
-                    updatedPreviews[src.uriString] = existing?.copy(coverVideo = coverEntry)
-                        ?: LocalStorageRepository.FolderPreview(coverVideo = coverEntry, summary = "")
-                }
-            }
             state.copy(
                 lastFocusedKey = progress.key,
                 progressMap = newMap,
                 continueWatching = repository.loadContinueWatching(state.settings.continueWatchingPerFolderOnly),
-                folderPreviews = updatedPreviews,
             )
         }
     }
@@ -662,6 +602,7 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
                 cacheSizeBytes = 0L,
                 thumbRefreshVersion = it.thumbRefreshVersion + 1,
                 snapshotVersions = emptyMap(),
+                folderCoverRefreshVersions = emptyMap(),
             )
         }
         showToast("缩略图缓存已清理")
@@ -669,13 +610,83 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshThumbnails() {
         thumbEngine.clearFailureCache()
+        val atRoot = _uiState.value.isAtRoot
         _uiState.update {
             it.copy(
                 thumbRefreshVersion = it.thumbRefreshVersion + 1,
                 contextDialogTarget = null,
             )
         }
+        if (atRoot) {
+            refreshAllFolderCovers(showProgressToast = false)
+        }
         showToast("正在刷新缩略图与封面")
+    }
+
+    fun refreshAllFolderCovers(showProgressToast: Boolean = true) {
+        val sources = _uiState.value.savedSources + _uiState.value.appSources
+        if (sources.isEmpty()) return
+        thumbEngine.clearFailureCache()
+        _uiState.update { it.copy(contextDialogTarget = null) }
+        if (showProgressToast) {
+            showToast("正在刷新本地片库封面…")
+        }
+        folderPreviewJob?.cancel()
+        folderCoverRefreshJob?.cancel()
+        folderCoverRefreshJob = viewModelScope.launch {
+            val mode = _uiState.value.settings.thumbMode
+            for (src in sources) {
+                val preview = repository.scanFolderPreview(src)
+                val cover = preview.coverVideo
+                if (cover != null) {
+                    thumbEngine.loadThumb(
+                        entry = cover,
+                        thumbMode = mode,
+                        forceRefresh = true,
+                    )
+                }
+                _uiState.update { state ->
+                    val nextVer = (state.folderCoverRefreshVersions[src.uriString] ?: 0) + 1
+                    state.copy(
+                        folderPreviews = state.folderPreviews + (src.uriString to preview),
+                        folderCoverRefreshVersions = state.folderCoverRefreshVersions + (src.uriString to nextVer),
+                        cacheSizeBytes = thumbEngine.getDiskCacheSizeBytes(),
+                    )
+                }
+            }
+            if (showProgressToast) {
+                showToast("本地片库封面已刷新")
+            }
+        }
+    }
+
+    fun refreshFolderCover(source: SavedSource) {
+        _uiState.update { it.copy(contextDialogTarget = null) }
+        showToast("正在刷新「${source.displayName}」封面…")
+        viewModelScope.launch {
+            val preview = repository.scanFolderPreview(source)
+            val cover = preview.coverVideo
+            val loaded = if (cover != null) {
+                thumbEngine.loadThumb(
+                    entry = cover,
+                    thumbMode = _uiState.value.settings.thumbMode,
+                    forceRefresh = true,
+                )
+            } else null
+            _uiState.update { state ->
+                val nextVer = (state.folderCoverRefreshVersions[source.uriString] ?: 0) + 1
+                state.copy(
+                    folderPreviews = state.folderPreviews + (source.uriString to preview),
+                    folderCoverRefreshVersions = state.folderCoverRefreshVersions + (source.uriString to nextVer),
+                    cacheSizeBytes = thumbEngine.getDiskCacheSizeBytes(),
+                )
+            }
+            when {
+                cover == null -> showToast("未在「${source.displayName}」中找到可用视频封面")
+                loaded?.bitmap != null -> showToast("已刷新「${source.displayName}」封面")
+                else -> showToast("刷新封面失败：${source.displayName}")
+            }
+        }
     }
 
     fun refreshSingleThumb(entry: MediaEntry) {

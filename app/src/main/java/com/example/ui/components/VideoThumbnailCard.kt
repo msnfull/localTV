@@ -44,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -66,10 +65,7 @@ import com.example.core.formatFileSize
 import com.example.core.formatTime
 import com.example.core.resolutionBadge
 import com.example.ui.theme.BadgeScrim
-import com.example.ui.theme.GlassRimCyan
-import com.example.ui.theme.IcePrimary
 import com.example.ui.theme.WatchedGreen
-import com.example.ui.theme.liquidGlassSurface
 
 @Composable
 fun rememberVideoThumbnail(
@@ -119,13 +115,9 @@ fun ThumbBadge(
     maxLines: Int = 1,
 ) {
     Surface(
-        modifier = modifier.border(
-            width = 0.6.dp,
-            color = Color.White.copy(alpha = 0.22f),
-            shape = RoundedCornerShape(999.dp),
-        ),
+        modifier = modifier,
         color = backgroundColor,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(6.dp),
     ) {
         Text(
             text = text,
@@ -167,30 +159,22 @@ fun VideoGridCard(
     val percent = progress?.percent?.coerceIn(0, 100) ?: 0
     var focused by remember { mutableStateOf(false) }
 
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = RoundedCornerShape(12.dp)
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .tvFocusable(
                 shape = cardShape,
-                focusedScale = 1.055f,
+                focusedScale = 1.045f,
                 onFocusStateChange = { focused = it },
                 onClick = onClick,
                 onMenuOrLongPress = onMenuAction,
             )
-            .liquidGlassSurface(
-                shape = cardShape,
-                topTint = if (focused) Color(0x44F0FAFF) else Color(0x28E2F2FF),
-                midTint = if (focused) Color(0xBD152E4D) else Color(0x8C0D1C31),
-                bottomTint = if (focused) Color(0xDA0B1B30) else Color(0xAC071323),
-                edgeWidth = 0.9.dp,
-                edgeBrightAlpha = if (focused) 0.56f else 0.30f,
-                edgeMidAlpha = 0.14f,
-            )
+            .clip(cardShape)
             .clickable(onClick = onClick)
             .testTag("video_grid_card"),
         shape = cardShape,
-        color = Color.Transparent,
+        color = if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Column {
             Box(
@@ -216,14 +200,6 @@ fun VideoGridCard(
                         )
                     }
                 }
-
-                // 顶部渐变增强角标可读性
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp)
-                        .background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent)))
-                )
 
                 // 左上角：分辨率 & 格式角标
                 Row(
@@ -381,7 +357,7 @@ fun VideoListRow(
     val resolution = thumb?.meta?.let { resolutionBadge(it.width, it.height) }
     val percent = progress?.percent?.coerceIn(0, 100) ?: 0
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     Surface(
         modifier = modifier
@@ -393,19 +369,11 @@ fun VideoListRow(
                 onClick = onClick,
                 onMenuOrLongPress = onMenuAction,
             )
-            .liquidGlassSurface(
-                shape = shape,
-                topTint = if (focused) Color(0x40F0FAFF) else Color(0x24E2F2FF),
-                midTint = if (focused) Color(0xB5142C4A) else Color(0x820D1B30),
-                bottomTint = if (focused) Color(0xCF0A192D) else Color(0xA4071222),
-                edgeWidth = 0.9.dp,
-                edgeBrightAlpha = if (focused) 0.52f else 0.28f,
-                edgeMidAlpha = 0.14f,
-            )
+            .clip(shape)
             .clickable(onClick = onClick)
             .testTag("video_list_row"),
         shape = shape,
-        color = Color.Transparent,
+        color = if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Row(
             modifier = Modifier
@@ -534,30 +502,22 @@ fun FolderGridCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .tvFocusable(
                 shape = shape,
-                focusedScale = 1.04f,
+                focusedScale = 1.035f,
                 onFocusStateChange = { focused = it },
                 onClick = onClick,
                 onMenuOrLongPress = onMenuAction,
             )
-            .liquidGlassSurface(
-                shape = shape,
-                topTint = if (focused) Color(0x40F0FAFF) else Color(0x26E2F2FF),
-                midTint = if (focused) Color(0xB5142C4A) else Color(0x860D1C31),
-                bottomTint = if (focused) Color(0xCF0A192D) else Color(0xA8071323),
-                edgeWidth = 0.9.dp,
-                edgeBrightAlpha = if (focused) 0.52f else 0.28f,
-                edgeMidAlpha = 0.14f,
-            )
+            .clip(shape)
             .clickable(onClick = onClick)
             .testTag("folder_card"),
         shape = shape,
-        color = Color.Transparent,
+        color = if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Row(
             modifier = Modifier
@@ -657,38 +617,30 @@ fun FolderThumbnailCard(
         null
     }
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .tvFocusable(
                 shape = shape,
-                focusedScale = 1.05f,
+                focusedScale = 1.04f,
                 onFocusStateChange = { focused = it },
                 onClick = onClick,
                 onMenuOrLongPress = onMenuAction,
             )
-            .liquidGlassSurface(
-                shape = shape,
-                topTint = if (focused) Color(0x42F0FAFF) else Color(0x28E2F2FF),
-                midTint = if (focused) Color(0xBD152E4D) else Color(0x8C0D1C31),
-                bottomTint = if (focused) Color(0xDA0B1B30) else Color(0xAC071323),
-                edgeWidth = 0.9.dp,
-                edgeBrightAlpha = if (focused) 0.56f else 0.32f,
-                edgeMidAlpha = 0.15f,
-            )
+            .clip(shape)
             .clickable(onClick = onClick)
             .testTag("folder_thumbnail_card"),
         shape = shape,
-        color = Color.Transparent,
+        color = if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(MaterialTheme.colorScheme.surface),
             ) {
                 if (thumb?.bitmap != null) {
                     Image(
@@ -697,29 +649,11 @@ fun FolderThumbnailCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color(0x66000000),
-                                    0.5f to Color.Transparent,
-                                    1.0f to Color(0x99000000),
-                                )
-                            )
-                    )
                 } else {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        MaterialTheme.colorScheme.surfaceVariant,
-                                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    )
-                                )
-                            ),
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -828,19 +762,10 @@ fun TvActionDialog(
     }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = Color.Transparent,
-            modifier = Modifier
-                .fillMaxWidth()
-                .liquidGlassSurface(
-                    shape = RoundedCornerShape(26.dp),
-                    topTint = Color(0x3CF0F8FF),
-                    midTint = Color(0xD40C1B30),
-                    bottomTint = Color(0xEC06101E),
-                    edgeWidth = 1.dp,
-                    edgeBrightAlpha = 0.48f,
-                    edgeMidAlpha = 0.18f,
-                ),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier.padding(22.dp),
@@ -948,19 +873,10 @@ fun KeyframeStripDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = Color.Transparent,
-            modifier = Modifier
-                .fillMaxWidth()
-                .liquidGlassSurface(
-                    shape = RoundedCornerShape(26.dp),
-                    topTint = Color(0x3CF0F8FF),
-                    midTint = Color(0xD40C1B30),
-                    bottomTint = Color(0xEC06101E),
-                    edgeWidth = 1.dp,
-                    edgeBrightAlpha = 0.48f,
-                    edgeMidAlpha = 0.18f,
-                ),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.padding(22.dp)) {
                 Text(

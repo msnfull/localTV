@@ -784,10 +784,9 @@ class LocalStorageRepository(private val context: Context) {
         val videoCount: Int = 0,
     )
 
-    /** 轻量扫描来源目录首层统计，并在首层无视频时最多向下探测 2 层获取一张封面视频 */
+    /** 轻量扫描来源目录首层统计，并在首层无视频时最多向下探测 2 层获取一张默认封面视频（不随最后观看自动变化） */
     suspend fun scanFolderPreview(
         source: SavedSource,
-        preferredProgress: PlaybackProgress? = null,
     ): FolderPreview = withContext(Dispatchers.IO) {
         val topEntries = runCatching { listDirectory(source.uriString, SortMode.NATURAL) }
             .getOrDefault(emptyList())
@@ -807,22 +806,8 @@ class LocalStorageRepository(private val context: Context) {
             else -> "${videos.size} 个视频"
         }
 
-        val progressCover = preferredProgress?.let { p ->
-            MediaEntry(
-                key = p.key,
-                name = p.title,
-                uriString = p.uriString,
-                isDirectory = false,
-                sizeBytes = p.sizeBytes,
-                lastModified = p.lastModified,
-                extension = extensionOf(p.title).uppercase(),
-                remoteThumbUrl = p.remoteThumbUrl,
-            )
-        }
-
         // WebDAV 不做递归深扫，避免启动首页时向远端服务器发出大量 PROPFIND 请求
-        val cover = progressCover
-            ?: videos.firstOrNull()
+        val cover = videos.firstOrNull()
             ?: if (source.isWebDav) null else findFirstVideoNested(dirs, maxDepth = 2)
 
         FolderPreview(

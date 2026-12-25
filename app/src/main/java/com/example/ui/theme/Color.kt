@@ -2,46 +2,44 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Aerial TV — tvOS Liquid Glass Arctic Palette
-val GlassBackground = Color(0xFF060D19)
-val GlassDeepNavy = Color(0xFF081424)
-val GlassPanel = Color(0xCC0D1A2D)
-val GlassPanelElevated = Color(0xDD13253E)
-val GlassSurfaceFill = Color(0x8C122238)
-val GlassSurfaceFillHigh = Color(0xB81E3554)
-val GlassEdgeBright = Color(0x66FFFFFF)
-val GlassEdgeMid = Color(0x33B8E1FF)
-val GlassEdgeDim = Color(0x14FFFFFF)
-val GlassRimCyan = Color(0xFF7DD3FC)
+// Classic Cinema Dark & Amber Palette (no liquid glass)
+val CinemaBackground = Color(0xFF0D1117)
+val CinemaSurface = Color(0xFF161B22)
+val CinemaSurfaceVariant = Color(0xFF1C2128)
+val CinemaSurfaceHigh = Color(0xFF242B35)
+val CinemaOutline = Color(0xFF30363D)
 
-val IcePrimary = Color(0xFF64D2FF)
-val IceLight = Color(0xFFD0F1FF)
-val IceContainer = Color(0x4717587E)
-val OnIce = Color(0xFF041423)
+val AmberPrimary = Color(0xFFF5B742)
+val AmberLight = Color(0xFFFCD34D)
+val AmberDim = Color(0xFF8C6214)
+val AmberContainer = Color(0xFF2B2314)
+val OnAmber = Color(0xFF1A1405)
 
-val GlassTextPrimary = Color(0xF5F5F9FF)
-val GlassTextSecondary = Color(0xC7CFDDF2)
-val GlassTextMuted = Color(0x8F9BB1CE)
+val CinemaTextPrimary = Color(0xFFF0F6FC)
+val CinemaTextSecondary = Color(0xFF9CA3AF)
+val CinemaTextMuted = Color(0xFF6B7280)
 
-// Semantic aliases kept for existing screen imports
-val CinemaBackground = GlassBackground
-val CinemaSurface = GlassPanel
-val CinemaSurfaceVariant = GlassSurfaceFill
-val CinemaSurfaceHigh = GlassSurfaceFillHigh
-val CinemaOutline = GlassEdgeMid
+val WatchedGreen = Color(0xFF34D399)
+val InfoCyan = Color(0xFF60A5FA)
+val DangerRed = Color(0xFFF87171)
+val ScrimOverlay = Color(0xCC0D1117)
+val BadgeScrim = Color(0xC20B0F14)
 
-val AmberPrimary = IcePrimary
-val AmberLight = IceLight
-val AmberDim = Color(0xFF1E4C6C)
-val AmberContainer = IceContainer
-val OnAmber = OnIce
-
-val CinemaTextPrimary = GlassTextPrimary
-val CinemaTextSecondary = GlassTextSecondary
-val CinemaTextMuted = GlassTextMuted
-
-val WatchedGreen = Color(0xFF32D74B)
-val InfoCyan = IcePrimary
-val DangerRed = Color(0xFFFF453A)
-val ScrimOverlay = Color(0xCC050B16)
-val BadgeScrim = Color(0xB0071222)
+// Legacy compatibility aliases
+val GlassBackground = CinemaBackground
+val GlassDeepNavy = Color(0xFF090D12)
+val GlassPanel = CinemaSurface
+val GlassPanelElevated = CinemaSurfaceHigh
+val GlassSurfaceFill = CinemaSurfaceVariant
+val GlassSurfaceFillHigh = CinemaSurfaceHigh
+val GlassEdgeBright = CinemaOutline
+val GlassEdgeMid = CinemaOutline
+val GlassEdgeDim = Color(0xFF21262D)
+val GlassRimCyan = AmberPrimary
+val IcePrimary = AmberPrimary
+val IceLight = AmberLight
+val IceContainer = AmberContainer
+val OnIce = OnAmber
+val GlassTextPrimary = CinemaTextPrimary
+val GlassTextSecondary = CinemaTextSecondary
+val GlassTextMuted = CinemaTextMuted
