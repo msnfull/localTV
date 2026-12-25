@@ -1216,4 +1216,241 @@ class LocalStorageRepository(private val context: Context) {
             .putBoolean("cw_per_folder", s.continueWatchingPerFolderOnly)
             .apply()
     }
+
+    // ---------------- 设置备份导出 / 导入 ----------------
+
+    data class BackupImportResult(
+        val accountsImported: Int,
+        val sourcesImported: Int,
+        val progressImported: Int,
+        val includesCredentials: Boolean,
+    )
+
+    fun exportBackupJson(includeCredentials: Boolean): String {
+        val settings = loadSettings()
+        val settingsObj = JSONObject()
+            .put("speed", settings.speed.toDouble())
+            .put("aspectMode", settings.aspectMode.name)
+            .put("autoPlayNext", settings.autoPlayNext)
+            .put("subSizeSp", settings.subSizeSp)
+            .put("subBottomPercent", settings.subBottomPercent)
+            .put("subBackdrop", settings.subBackdrop)
+            .put("thumbMode", settings.thumbMode.name)
+            .put("remoteThumbPolicy", settings.remoteThumbPolicy.name)
+            .put("viewMode", settings.viewMode.name)
+            .put("sortMode", settings.sortMode.name)
+            .put("continueWatchingPerFolderOnly", settings.continueWatchingPerFolderOnly)
+
+        val accountsArr = JSONArray()
+        loadStorageAccounts().forEach { acc ->
+            val obj = JSONObject()
+                .put("id", acc.id)
+                .put("name", acc.name)
+                .put("serverUrl", acc.serverUrl)
+                .put("initialPath", acc.initialPath)
+                .put("username", if (includeCredentials) acc.username else "")
+                .put("protocol", acc.protocol.name)
+                .put("addedAt", acc.addedAt)
+                .put("deviceId", if (includeCredentials) acc.deviceId else "")
+                .put("quarkLinkMethod", acc.quarkLinkMethod)
+            if (includeCredentials) {
+                obj.put("password", acc.password)
+                obj.put("refreshToken", acc.refreshToken)
+                obj.put("queryToken", acc.queryToken)
+            }
+            accountsArr.put(obj)
+        }
+
+        val sourcesArr = JSONArray()
+        loadSavedSources().forEach { src ->
+            sourcesArr.put(
+                JSONObject()
+                    .put("uri", src.uriString)
+                    .put("name", src.displayName)
+                    .put("isSafTree", src.isSafTree)
+                    .put("addedAt", src.addedAt)
+                    .put("accountId", src.accountId ?: "")
+            )
+        }
+
+        val progressArr = JSONArray()
+        loadAllProgressMap().values.forEach { item ->
+            progressArr.put(
+                JSONObject()
+                    .put("key", item.key)
+                    .put("uri", item.uriString)
+                    .put("title", item.title)
+                    .put("pos", item.positionMs)
+                    .put("dur", item.durationMs)
+                    .put("pct", item.percent)
+                    .put("at", item.lastPlayedAt)
+                    .put("parent", item.parentUriString ?: "")
+                    .put("size", item.sizeBytes)
+                    .put("mod", item.lastModified)
+                    .put("thumbUrl", item.remoteThumbUrl ?: "")
+            )
+        }
+
+        val offsetsObj = JSONObject()
+        for ((k, v) in progressPrefs.all) {
+            if (k.startsWith("offset:") && v is Long && v != 0L) {
+                offsetsObj.put(k.removePrefix("offset:"), v)
+            }
+        }
+
+        return JSONObject()
+            .put("app", "localtv")
+            .put("schemaVersion", 1)
+            .put("exportedAt", System.currentTimeMillis())
+            .put("includeCredentials", includeCredentials)
+            .put("settings", settingsObj)
+            .put("storageAccounts", accountsArr)
+            .put("savedSources", sourcesArr)
+            .put("progress", progressArr)
+            .put("subtitleOffsets", offsetsObj)
+            .toString(2)
+    }
+
+    fun importBackupJson(rawJson: String): Result<BackupImportResult> = runCatching {
+        val root = JSONObject(rawJson)
+        val appTag = root.optString("app")
+        val hasKnownSection = root.has("settings") || root.has("storageAccounts") ||
+            root.has("savedSources") || root.has("progress")
+        if (appTag.isNotEmpty() && appTag != "localtv") {
+            error("备份文件不是本地影院导出的设置")
+        }
+        if (!hasKnownSection) {
+            error("备份文件格式无效")
+        }
+
+        val includesCreds = root.optBoolean("includeCredentials", false)
+
+        // 1) 合并设置
+        root.optJSONObject("settings")?.let { s ->
+            val current = loadSettings()
+            val merged = PlayerSettings(
+                speed = s.optDouble("speed", current.speed.toDouble()).toFloat().coerceIn(0.5f, 3f),
+                aspectMode = AspectMode.entries.firstOrNull { it.name == s.optString("aspectMode") }
+                    ?: current.aspectMode,
+                autoPlayNext = s.optBoolean("autoPlayNext", current.autoPlayNext),
+                subSizeSp = s.optInt("subSizeSp", current.subSizeSp).coerceIn(14, 48),
+                subBottomPercent = s.optInt("subBottomPercent", current.subBottomPercent).coerceIn(2, 50),
+                subBackdrop = s.optBoolean("subBackdrop", current.subBackdrop),
+                thumbMode = ThumbMode.entries.firstOrNull { it.name == s.optString("thumbMode") }
+                    ?: current.thumbMode,
+                remoteThumbPolicy = RemoteThumbPolicy.entries.firstOrNull { it.name == s.optString("remoteThumbPolicy") }
+                    ?: current.remoteThumbPolicy,
+                viewMode = ViewMode.entries.firstOrNull { it.name == s.optString("viewMode") }
+                    ?: current.viewMode,
+                sortMode = SortMode.entries.firstOrNull { it.name == s.optString("sortMode") }
+                    ?: current.sortMode,
+                continueWatchingPerFolderOnly = s.optBoolean(
+                    "continueWatchingPerFolderOnly",
+                    current.continueWatchingPerFolderOnly,
+                ),
+            )
+            saveSettings(merged)
+        }
+
+        // 2) 合并存储账号（若备份不含凭据且本地已有同 id 账号，保留本地凭据）
+        var accountsImported = 0
+        root.optJSONArray("storageAccounts")?.let { arr ->
+            val currentMap = loadStorageAccounts().associateByTo(LinkedHashMap()) { it.id }
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val serverUrl = obj.optString("serverUrl").takeIf { it.isNotBlank() } ?: continue
+                val proto = StorageProtocol.entries.firstOrNull { it.name == obj.optString("protocol") }
+                    ?: StorageProtocol.AUTO
+                val existing = currentMap[id]
+                val incomingUser = obj.optString("username", "")
+                val incomingPass = obj.optString("password", "")
+                val incomingDeviceId = obj.optString("deviceId", "")
+                val incomingRefresh = obj.optString("refreshToken", "")
+                val incomingQuery = obj.optString("queryToken", "")
+                val mergedAcc = StorageAccount(
+                    id = id,
+                    name = obj.optString("name", existing?.name ?: "存储空间"),
+                    serverUrl = serverUrl,
+                    initialPath = obj.optString("initialPath", ""),
+                    username = incomingUser.ifBlank { existing?.username.orEmpty() },
+                    password = incomingPass.ifBlank { existing?.password.orEmpty() },
+                    protocol = proto,
+                    addedAt = obj.optLong("addedAt", existing?.addedAt ?: System.currentTimeMillis()),
+                    deviceId = incomingDeviceId.ifBlank { existing?.deviceId.orEmpty() },
+                    refreshToken = incomingRefresh.ifBlank { existing?.refreshToken.orEmpty() },
+                    queryToken = incomingQuery.ifBlank { existing?.queryToken.orEmpty() },
+                    quarkLinkMethod = obj.optString("quarkLinkMethod", "download").ifBlank { "download" },
+                )
+                currentMap[id] = mergedAcc
+                if (mergedAcc.protocol != StorageProtocol.ALIST && mergedAcc.protocol != StorageProtocol.QUARK_TV) {
+                    val creds = JSONObject()
+                        .put("user", mergedAcc.username)
+                        .put("pass", mergedAcc.password)
+                    webDavCredsPrefs.edit().putString(mergedAcc.rootUriString, creds.toString()).apply()
+                }
+                accountsImported++
+            }
+            persistStorageAccounts(currentMap.values.toList())
+        }
+
+        // 3) 合并片源（按 uri 去重）
+        var sourcesImported = 0
+        root.optJSONArray("savedSources")?.let { arr ->
+            val existing = loadSavedSources().toMutableList()
+            val seen = existing.mapTo(mutableSetOf()) { it.uriString }
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val uriStr = obj.optString("uri").takeIf { it.isNotBlank() } ?: continue
+                if (!seen.add(uriStr)) continue
+                existing.add(
+                    SavedSource(
+                        uriString = uriStr,
+                        displayName = obj.optString("name", "视频文件夹"),
+                        isSafTree = obj.optBoolean("isSafTree", true),
+                        addedAt = obj.optLong("addedAt", 0L),
+                        accountId = obj.optString("accountId").takeIf { it.isNotBlank() },
+                    )
+                )
+                sourcesImported++
+            }
+            persistSources(existing)
+        }
+
+        // 4) 合并播放进度（同视频保留较新记录）
+        var progressImported = 0
+        root.optJSONArray("progress")?.let { arr ->
+            val currentMap = loadAllProgressMap()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val parsed = parseProgressJson(obj.toString()) ?: continue
+                val existing = currentMap[parsed.key]
+                if (existing == null || parsed.lastPlayedAt >= existing.lastPlayedAt) {
+                    saveProgress(parsed)
+                    progressImported++
+                }
+            }
+        }
+
+        // 5) 合并字幕时间偏移
+        root.optJSONObject("subtitleOffsets")?.let { offsets ->
+            val editor = progressPrefs.edit()
+            val keys = offsets.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = offsets.optLong(key, 0L)
+                if (value != 0L) {
+                    editor.putLong("offset:$key", value)
+                }
+            }
+            editor.apply()
+        }
+
+        BackupImportResult(
+            accountsImported = accountsImported,
+            sourcesImported = sourcesImported,
+            progressImported = progressImported,
+            includesCredentials = includesCreds,
+        )
+    }
 }

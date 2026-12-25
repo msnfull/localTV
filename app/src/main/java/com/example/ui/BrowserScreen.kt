@@ -142,6 +142,8 @@ fun BrowserScreen(
     onSetShowSettings: (Boolean) -> Unit,
     onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
     onClearCache: () -> Unit,
+    onExportSettings: (includeCredentials: Boolean) -> Unit,
+    onImportSettings: () -> Unit,
     onConsumeToast: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -509,6 +511,8 @@ fun BrowserScreen(
             cacheSizeBytes = state.cacheSizeBytes,
             onUpdateSettings = onUpdateSettings,
             onClearCache = onClearCache,
+            onExportSettings = onExportSettings,
+            onImportSettings = onImportSettings,
             onDismiss = { onSetShowSettings(false) },
         )
     }

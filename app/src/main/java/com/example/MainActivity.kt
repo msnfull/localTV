@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
 
                 var pendingSafUri by remember { mutableStateOf<Uri?>(null) }
+                var pendingExportIncludeCreds by remember { mutableStateOf(false) }
 
                 // 零权限添加本地文件夹 / U 盘（SAF 持久化授权）
                 val folderPicker = rememberLauncherForActivityResult(
@@ -54,6 +55,24 @@ class MainActivity : ComponentActivity() {
                 ) { uri: Uri? ->
                     if (uri != null) {
                         viewModel.playSingleUri(uri)
+                    }
+                }
+
+                // 零权限导出设置 JSON（若电视缺少系统文件保存器则自动回退到应用私有目录）
+                val exportSettingsLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/json"),
+                ) { uri: Uri? ->
+                    if (uri != null) {
+                        viewModel.exportSettingsToUri(uri, pendingExportIncludeCreds)
+                    }
+                }
+
+                // 零权限导入设置 JSON
+                val importSettingsLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument(),
+                ) { uri: Uri? ->
+                    if (uri != null) {
+                        viewModel.importSettingsFromUri(uri)
                     }
                 }
 
@@ -119,6 +138,21 @@ class MainActivity : ComponentActivity() {
                         onSetShowSettings = viewModel::setShowSettings,
                         onUpdateSettings = viewModel::updateSettings,
                         onClearCache = viewModel::clearThumbnailCache,
+                        onExportSettings = { includeCreds ->
+                            pendingExportIncludeCreds = includeCreds
+                            runCatching {
+                                exportSettingsLauncher.launch(viewModel.buildBackupFileName())
+                            }.onFailure {
+                                viewModel.exportSettingsToAppStorage(includeCreds)
+                            }
+                        },
+                        onImportSettings = {
+                            runCatching {
+                                importSettingsLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            }.onFailure {
+                                viewModel.showToast("当前电视未内置文件选择器，无法浏览导入备份")
+                            }
+                        },
                         onConsumeToast = viewModel::consumeToast,
                     )
 

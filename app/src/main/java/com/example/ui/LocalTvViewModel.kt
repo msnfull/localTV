@@ -21,12 +21,18 @@ import com.example.core.WebDavClient
 import com.example.core.WebDavConfig
 import com.example.core.extensionOf
 import com.example.core.isUriUnderSource
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 sealed interface ContextDialogTarget {
     data class VideoItem(val entry: MediaEntry) : ContextDialogTarget
@@ -715,4 +721,91 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
     }
 
     suspend fun loadSubtitleBytes(sub: SubtitleEntry): ByteArray? = repository.readSubtitleBytes(sub)
+
+    fun buildBackupFileName(): String {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+        return "localtv-backup-$stamp.json"
+    }
+
+    fun exportSettingsToUri(uri: Uri, includeCredentials: Boolean) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = repository.exportBackupJson(includeCredentials)
+                    val out = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+                        ?: error("无法写入目标文件")
+                    out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                }
+            }
+            result.onSuccess {
+                val hint = if (includeCredentials) "（含账号凭据，请妥善保管）" else "（不含密码与令牌）"
+                showToast("设置已导出$hint")
+            }.onFailure { err ->
+                showToast("导出设置失败：${err.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun exportSettingsToAppStorage(includeCredentials: Boolean) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val app = getApplication<Application>()
+                    val dir = File(app.getExternalFilesDir(null) ?: app.filesDir, "backups")
+                    if (!dir.exists()) dir.mkdirs()
+                    val file = File(dir, buildBackupFileName())
+                    file.writeText(repository.exportBackupJson(includeCredentials), Charsets.UTF_8)
+                    file.absolutePath
+                }
+            }
+            result.onSuccess { path ->
+                showToast("系统无文件选择器，已导出至：$path")
+            }.onFailure { err ->
+                showToast("导出设置失败：${err.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun importSettingsFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val maxBytes = 5 * 1024 * 1024
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = getApplication<Application>().contentResolver.openInputStream(uri)
+                        ?: error("无法读取备份文件")
+                    val bytes = stream.use { input ->
+                        val buffer = ByteArray(8192)
+                        val out = java.io.ByteArrayOutputStream()
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            total += read
+                            if (total > maxBytes) error("备份文件过大（超过 5 MB）")
+                            out.write(buffer, 0, read)
+                        }
+                        out.toByteArray()
+                    }
+                    repository.importBackupJson(bytes.toString(Charsets.UTF_8)).getOrThrow()
+                }
+            }
+            result.onSuccess { info ->
+                val newSettings = repository.loadSettings()
+                thumbEngine.remoteThumbPolicy = newSettings.remoteThumbPolicy
+                thumbEngine.clearFailureCache()
+                _uiState.update { state ->
+                    state.copy(
+                        settings = newSettings,
+                        thumbRefreshVersion = state.thumbRefreshVersion + 1,
+                    )
+                }
+                refreshHome()
+                showToast(
+                    "已导入设置：${info.accountsImported} 个账号、${info.sourcesImported} 个新片源、${info.progressImported} 条进度"
+                )
+            }.onFailure { err ->
+                showToast("导入设置失败：${err.message ?: "文件格式错误"}")
+            }
+        }
+    }
 }

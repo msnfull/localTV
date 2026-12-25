@@ -355,6 +355,22 @@ object LocalIcons {
         }
     }
 
+    val Download: ImageVector by lazy {
+        simpleVector("Download") {
+            moveTo(5f, 20f); horizontalLineTo(19f); verticalLineTo(18f); horizontalLineTo(5f); close()
+            moveTo(19f, 9f); horizontalLineTo(15f); verticalLineTo(3f); horizontalLineTo(9f)
+            verticalLineTo(9f); horizontalLineTo(5f); lineTo(12f, 16f); close()
+        }
+    }
+
+    val Upload: ImageVector by lazy {
+        simpleVector("Upload") {
+            moveTo(5f, 20f); horizontalLineTo(19f); verticalLineTo(18f); horizontalLineTo(5f); close()
+            moveTo(5f, 10f); horizontalLineTo(9f); verticalLineTo(16f); horizontalLineTo(15f)
+            verticalLineTo(10f); horizontalLineTo(19f); lineTo(12f, 3f); close()
+        }
+    }
+
     private fun simpleVector(
         name: String,
         builder: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit,

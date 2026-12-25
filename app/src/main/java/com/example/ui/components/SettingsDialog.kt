@@ -56,8 +56,11 @@ fun SettingsDialog(
     cacheSizeBytes: Long,
     onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
     onClearCache: () -> Unit,
+    onExportSettings: (includeCredentials: Boolean) -> Unit,
+    onImportSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var exportIncludeCredentials by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { firstFocus.requestFocus() }
@@ -264,6 +267,46 @@ fun SettingsDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                // 备份与导出
+                SectionTitle("备份与导出")
+                TvSettingStepperRow(
+                    label = "导出包含账号凭据",
+                    valueText = if (exportIncludeCredentials) "开启（含密码/令牌）" else "关闭（推荐）",
+                    onStep = { exportIncludeCredentials = !exportIncludeCredentials },
+                    modifier = Modifier.testTag("export_credentials_toggle_row"),
+                )
+                Text(
+                    text = "默认仅导出播放偏好、片源列表与观看进度；如需重装或换机保留网盘登录状态，可开启上方选项（请妥善保管备份文件）。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingsActionButton(
+                        icon = LocalIcons.Download,
+                        label = "导出设置",
+                        primary = true,
+                        onClick = { onExportSettings(exportIncludeCredentials) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("export_settings_button"),
+                    )
+                    SettingsActionButton(
+                        icon = LocalIcons.Upload,
+                        label = "导入设置",
+                        primary = false,
+                        onClick = onImportSettings,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("import_settings_button"),
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                 // 遥控器快捷键说明
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -363,6 +406,65 @@ private fun TvSettingStepperRow(
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = if (focused) MaterialTheme.colorScheme.onPrimary
                 else MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    primary: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        modifier = modifier
+            .tvFocusable(
+                shape = shape,
+                focusedScale = 1.03f,
+                onFocusStateChange = { focused = it },
+                onClick = onClick,
+            )
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = when {
+            focused -> MaterialTheme.colorScheme.primary
+            primary -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = when {
+                    focused -> MaterialTheme.colorScheme.onPrimary
+                    primary -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onBackground
+                },
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+                color = when {
+                    focused -> MaterialTheme.colorScheme.onPrimary
+                    primary -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onBackground
+                },
+                maxLines = 1,
             )
         }
     }
