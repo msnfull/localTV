@@ -504,4 +504,41 @@ class LocalTvLogicTest {
             Cloud189TvClient.normalizeDownloadUrl("https://download.cloud.189.cn/f?a=1&amp;b=2"),
         )
     }
+
+    @Test
+    fun cloud189_qr_poll_status_classification_handles_scanned_pending_expired_and_device_lock() {
+        assertEquals(
+            com.example.core.Cloud189PollResult.Pending,
+            Cloud189TvClient.classifyQrPollStatus(-106, ""),
+        )
+        assertEquals(
+            com.example.core.Cloud189PollResult.Scanned,
+            Cloud189TvClient.classifyQrPollStatus(-11002, ""),
+        )
+        assertEquals(
+            com.example.core.Cloud189PollResult.Expired,
+            Cloud189TvClient.classifyQrPollStatus(-11001, ""),
+        )
+        assertEquals(
+            com.example.core.Cloud189PollResult.Pending,
+            Cloud189TvClient.classifyQrPollStatus(-11002, "二维码未扫描"),
+        )
+        assertEquals(
+            com.example.core.Cloud189PollResult.Scanned,
+            Cloud189TvClient.classifyQrPollStatus(-106, "已扫码，请在手机确认"),
+        )
+        assertEquals(
+            com.example.core.Cloud189PollResult.Cancelled,
+            Cloud189TvClient.classifyQrPollStatus(-1, "用户取消登录"),
+        )
+        assertEquals(null, Cloud189TvClient.classifyQrPollStatus(0, "ok"))
+
+        val lockErr = Cloud189TvClient.classifyQrPollStatus(50002, "触发设备锁二次验证")
+        assertTrue(lockErr is com.example.core.Cloud189PollResult.Error && lockErr.isTerminal)
+
+        val loginUrl = Cloud189TvClient.buildLoginWebUrl(12345L)
+        assertTrue(loginUrl.startsWith("https://cloud.189.cn/api/portal/unifyLoginForPC.action"))
+        assertTrue(loginUrl.contains("appId=8025431004"))
+        assertTrue(loginUrl.contains("timeStamp=12345"))
+    }
 }

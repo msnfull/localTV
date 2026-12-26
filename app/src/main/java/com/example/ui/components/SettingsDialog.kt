@@ -11,14 +11,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,16 +35,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.core.AspectMode
 import com.example.core.PlayerSettings
 import com.example.core.RemoteThumbPolicy
@@ -61,18 +67,23 @@ fun SettingsDialog(
     onImportSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var exportIncludeCredentials by remember { mutableStateOf(false) }
+    var exportIncludeCredentials by remember { mutableStateOf(true) }
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { firstFocus.requestFocus() }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .widthIn(max = 620.dp),
         ) {
             Column(
                 modifier = Modifier
@@ -270,14 +281,15 @@ fun SettingsDialog(
 
                 // 备份与导出
                 SectionTitle("备份与导出")
-                TvSettingStepperRow(
-                    label = "导出包含 WebDAV 密码",
-                    valueText = if (exportIncludeCredentials) "开启（含 WebDAV/Alist 密码）" else "关闭（默认）",
-                    onStep = { exportIncludeCredentials = !exportIncludeCredentials },
+                TvSettingSwitchRow(
+                    label = "导出包含 WebDAV/Alist 密码",
+                    statusText = if (exportIncludeCredentials) "已开启（默认）" else "已关闭",
+                    checked = exportIncludeCredentials,
+                    onCheckedChange = { exportIncludeCredentials = it },
                     modifier = Modifier.testTag("export_credentials_toggle_row"),
                 )
                 Text(
-                    text = "夸克网盘登录信息（含免扫码令牌）始终包含，导入后无需重新扫码；如需保留 WebDAV/Alist 密码，可开启上方选项。请妥善保管备份文件。",
+                    text = "夸克与天翼云盘登录信息始终包含，导入后无需重新扫码；上方开关控制是否同时导出 WebDAV/Alist 密码（默认开启）。请妥善保管备份文件。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -357,6 +369,80 @@ fun SettingsDialog(
 }
 
 @Composable
+private fun TvSettingSwitchRow(
+    label: String,
+    statusText: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown) {
+                    when (event.key) {
+                        Key.DirectionLeft -> { onCheckedChange(false); true }
+                        Key.DirectionRight -> { onCheckedChange(true); true }
+                        else -> false
+                    }
+                } else false
+            }
+            .tvFocusable(
+                shape = shape,
+                focusedScale = 1.02f,
+                onFocusStateChange = { focused = it },
+                onClick = { onCheckedChange(!checked) },
+            )
+            .clip(shape)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ),
+        shape = shape,
+        color = if (focused) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (focused) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (focused) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                    else MaterialTheme.colorScheme.primary,
+                )
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = if (focused) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.35f)
+                    else MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier.testTag("export_credentials_switch"),
+            )
+        }
+    }
+}
+
+@Composable
 private fun TvSettingStepperRow(
     label: String,
     valueText: String,
@@ -368,6 +454,7 @@ private fun TvSettingStepperRow(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
                     when (event.key) {
@@ -424,6 +511,7 @@ private fun SettingsActionButton(
     val shape = RoundedCornerShape(12.dp)
     Surface(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .tvFocusable(
                 shape = shape,
                 focusedScale = 1.03f,

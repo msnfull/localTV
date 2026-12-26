@@ -45,6 +45,9 @@ data class Cloud189QrSession(
     val appId: String,
     val createdAtMs: Long,
     internal val cookieJar: CookieJar,
+    val encodeUuid: String = "",
+    val qrImageBytes: ByteArray? = null,
+    val loginUrl: String = "",
 )
 
 sealed class Cloud189PollResult {
@@ -52,7 +55,7 @@ sealed class Cloud189PollResult {
     data object Scanned : Cloud189PollResult()
     data object Expired : Cloud189PollResult()
     data object Cancelled : Cloud189PollResult()
-    data class Error(val message: String) : Cloud189PollResult()
+    data class Error(val message: String, val isTerminal: Boolean = false) : Cloud189PollResult()
     data class Success(val session: Cloud189Session) : Cloud189PollResult()
 }
 
@@ -241,7 +244,97 @@ object Cloud189TvClient {
         return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
             trimmed
         } else {
-            "$AUTH_BASE/api/logbox/oauth2/qrcodeLogin.do?uuid=${URLEncoder.encode(trimmed, "UTF-8")}"
+            "$AUTH_BASE/api/logbox/oauth2/image.do?confine=0&uuid=${URLEncoder.encode(trimmed, "UTF-8")}"
+        }
+    }
+
+    fun buildLoginWebUrl(timeMs: Long = System.currentTimeMillis()): String =
+        "$WEB_BASE/api/portal/unifyLoginForPC.action" +
+            "?appId=$APP_ID_PC" +
+            "&clientType=$CLIENT_TYPE_LOGIN" +
+            "&returnURL=${URLEncoder.encode(RETURN_URL, "UTF-8")}" +
+            "&timeStamp=$timeMs"
+
+    private fun extractHtmlParam(html: String, key: String): String {
+        val patterns = listOf(
+            Regex("""(?:var\s+|["'])$key["']?\s*[:=]\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+            Regex("""name=["']$key["'][^>]*value=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+        )
+        for (p in patterns) {
+            val found = p.find(html)?.groupValues?.getOrNull(1)?.trim()
+            if (!found.isNullOrBlank()) return found
+        }
+        return ""
+    }
+
+    private fun resolveRedirectAbsolute(raw: String): String {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true) -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            trimmed.startsWith("/") -> "$AUTH_BASE$trimmed"
+            else -> trimmed
+        }
+    }
+
+    private fun extractSessionError(raw: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) return ""
+        if (text.startsWith("{")) {
+            val msg = runCatching {
+                val obj = JSONObject(text)
+                val code = obj.optString("res_code").ifBlank { obj.optString("errorCode") }
+                val message = obj.optString("res_message")
+                    .ifBlank { obj.optString("errorMsg") }
+                    .ifBlank { obj.optString("msg") }
+                    .ifBlank { obj.optString("message") }
+                when {
+                    message.isNotBlank() && code.isNotBlank() -> "$message（$code）"
+                    message.isNotBlank() -> message
+                    code.isNotBlank() && code != "0" -> "错误码 $code"
+                    else -> ""
+                }
+            }.getOrDefault("")
+            if (msg.isNotBlank()) return msg
+        }
+        fun xmlTag(tag: String): String =
+            Regex("<$tag>\\s*([^<]*?)\\s*</$tag>", RegexOption.IGNORE_CASE)
+                .find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val xmlCode = xmlTag("code").ifBlank { xmlTag("errorCode") }
+        val xmlMsg = xmlTag("message").ifBlank { xmlTag("msg") }
+        return when {
+            xmlMsg.isNotBlank() && xmlCode.isNotBlank() -> "$xmlMsg（$xmlCode）"
+            xmlMsg.isNotBlank() -> xmlMsg
+            xmlCode.isNotBlank() -> "错误码 $xmlCode"
+            else -> ""
+        }
+    }
+
+    /**
+     * 解析二维码轮询状态码（优先匹配中文 msg，兼容天翼不同版本状态码）：
+     * - 0: 已确认登录成功（调用方继续读取 redirectUrl）
+     * - -11002: 已扫码，等待手机端确认
+     * - -11001: 二维码已过期
+     * - -106 / -100 / -11000 / 1 / 1000: 等待扫码
+     */
+    fun classifyQrPollStatus(status: Int, msg: String): Cloud189PollResult? {
+        val m = msg.trim()
+        if (m.contains("设备锁") || m.contains("50002") || m.contains("二次验证")) {
+            return Cloud189PollResult.Error(formatLoginError(m), isTerminal = true)
+        }
+        if (m.contains("取消")) return Cloud189PollResult.Cancelled
+        if (m.contains("过期") || m.contains("失效")) return Cloud189PollResult.Expired
+        if ((m.contains("已扫") || m.contains("扫描成功")) && !m.contains("未扫")) {
+            return Cloud189PollResult.Scanned
+        }
+        if (m.contains("未扫") || m.contains("等待")) return Cloud189PollResult.Pending
+
+        return when (status) {
+            0 -> null // 由调用方处理 redirectUrl
+            -11002 -> Cloud189PollResult.Scanned
+            -11001 -> Cloud189PollResult.Expired
+            -106, -100, -11000, 1, 1000, Int.MIN_VALUE -> Cloud189PollResult.Pending
+            else -> Cloud189PollResult.Pending
         }
     }
 
@@ -279,11 +372,7 @@ object Cloud189TvClient {
             val nowMs = System.currentTimeMillis()
 
             // Step 1: 访问统一登录入口获取重定向后的 lt / reqId / paramId / returnUrl
-            val entryUrl = "$WEB_BASE/api/portal/unifyLoginForPC.action" +
-                "?appId=$APP_ID_PC" +
-                "&clientType=$CLIENT_TYPE_LOGIN" +
-                "&returnURL=${URLEncoder.encode(RETURN_URL, "UTF-8")}" +
-                "&timeStamp=$nowMs"
+            val entryUrl = buildLoginWebUrl(nowMs)
 
             val entryReq = Request.Builder()
                 .url(entryUrl)
@@ -298,18 +387,31 @@ object Cloud189TvClient {
             var returnUrl = RETURN_URL
             var resolvedAppId = APP_ID_PC
             var resolvedClientType = CLIENT_TYPE_LOGIN
+            var loginPageUrl = entryUrl
 
             client.newCall(entryReq).execute().use { resp ->
                 val finalUrl = resp.request.url
+                loginPageUrl = finalUrl.toString()
                 lt = finalUrl.queryParameter("lt").orEmpty()
                 reqId = finalUrl.queryParameter("reqId").orEmpty()
                 paramId = finalUrl.queryParameter("paramId").orEmpty()
-                finalUrl.queryParameter("returnUrl")?.takeIf { it.isNotBlank() }?.let { returnUrl = it }
+                (finalUrl.queryParameter("returnUrl") ?: finalUrl.queryParameter("returnURL"))
+                    ?.takeIf { it.isNotBlank() }?.let { returnUrl = it }
                 finalUrl.queryParameter("appId")?.takeIf { it.isNotBlank() }?.let { resolvedAppId = it }
                 finalUrl.queryParameter("clientType")?.takeIf { it.isNotBlank() }?.let { resolvedClientType = it }
+
+                val html = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                if (html.isNotBlank()) {
+                    if (lt.isBlank()) lt = extractHtmlParam(html, "lt")
+                    if (reqId.isBlank()) reqId = extractHtmlParam(html, "reqId")
+                    if (paramId.isBlank()) paramId = extractHtmlParam(html, "paramId")
+                    if (returnUrl == RETURN_URL) {
+                        extractHtmlParam(html, "returnUrl").takeIf { it.isNotBlank() }?.let { returnUrl = it }
+                    }
+                }
             }
 
-            // Step 2: 若缺 paramId / returnUrl，补充拉取 appConf.do
+            // Step 2: 若缺 paramId / lt / returnUrl，补充拉取 appConf.do
             if (paramId.isBlank() || returnUrl.isBlank()) {
                 val confBody = FormBody.Builder()
                     .add("version", "2.0")
@@ -320,7 +422,7 @@ object Cloud189TvClient {
                     .post(confBody)
                     .header("User-Agent", USER_AGENT)
                     .header("Origin", AUTH_BASE)
-                    .header("Referer", "$AUTH_BASE/")
+                    .header("Referer", loginPageUrl.ifBlank { "$AUTH_BASE/" })
                     .apply {
                         if (lt.isNotBlank()) header("lt", lt)
                         if (reqId.isNotBlank()) header("REQID", reqId)
@@ -348,7 +450,7 @@ object Cloud189TvClient {
                 .header("User-Agent", USER_AGENT)
                 .header("Accept", "application/json;charset=UTF-8")
                 .header("Origin", AUTH_BASE)
-                .header("Referer", "$AUTH_BASE/")
+                .header("Referer", loginPageUrl.ifBlank { "$AUTH_BASE/" })
                 .apply {
                     if (lt.isNotBlank()) header("lt", lt)
                     if (reqId.isNotBlank()) header("REQID", reqId)
@@ -364,15 +466,56 @@ object Cloud189TvClient {
 
             val uuid = uuidJson.optString("uuid").trim()
             val encryUuid = uuidJson.optString("encryuuid").trim()
-            if (uuid.isEmpty()) {
+            val encodeUuid = uuidJson.optString("encodeuuid").trim()
+            if (uuid.isEmpty() && encodeUuid.isEmpty()) {
                 val msg = uuidJson.optString("msg").ifBlank { uuidJson.optString("message") }
                 error(formatLoginError(msg.ifBlank { "未返回登录二维码参数" }))
             }
 
+            // Step 4: 尝试拉取官方二维码图片（若服务端直接返回有效二维码图片则优先展示，避免自拼 URL 导致 App 无法识别）
+            val imageCandidates = listOfNotNull(
+                encodeUuid.takeIf { it.isNotBlank() }?.let {
+                    "$AUTH_BASE/api/logbox/oauth2/image.do?confine=0&uuid=${URLEncoder.encode(it, "UTF-8")}"
+                },
+                uuid.takeIf { it.isNotBlank() && !it.startsWith("http", true) }?.let {
+                    "$AUTH_BASE/api/logbox/oauth2/image.do?confine=0&uuid=${URLEncoder.encode(it, "UTF-8")}"
+                },
+            ).distinct()
+
+            var qrImageBytes: ByteArray? = null
+            for (imgUrl in imageCandidates) {
+                val fetched = runCatching {
+                    val imgReq = Request.Builder()
+                        .url(imgUrl)
+                        .get()
+                        .header("User-Agent", USER_AGENT)
+                        .header("Referer", loginPageUrl.ifBlank { "$AUTH_BASE/" })
+                        .apply {
+                            if (lt.isNotBlank()) header("lt", lt)
+                            if (reqId.isNotBlank()) header("REQID", reqId)
+                        }
+                        .build()
+                    client.newCall(imgReq).execute().use { resp ->
+                        val ctype = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
+                        if (resp.isSuccessful && ctype.startsWith("image/")) {
+                            resp.body?.bytes()?.takeIf { it.size > 200 }
+                        } else null
+                    }
+                }.getOrNull()
+                if (fetched != null) {
+                    qrImageBytes = fetched
+                    break
+                }
+            }
+
+            val rawTokenForQr = uuid.ifBlank { encodeUuid }
             Cloud189QrSession(
-                uuid = uuid,
+                uuid = uuid.ifBlank { encodeUuid },
                 encryUuid = encryUuid,
-                qrContent = buildQrContent(uuid),
+                encodeUuid = encodeUuid,
+                qrContent = buildQrContent(rawTokenForQr),
+                qrImageBytes = qrImageBytes,
+                loginUrl = entryUrl,
                 paramId = paramId,
                 returnUrl = returnUrl.ifBlank { RETURN_URL },
                 lt = lt,
@@ -403,6 +546,9 @@ object Cloud189TvClient {
                 .add("isOauth2", "false")
                 .add("state", "")
                 .add("paramId", qr.paramId)
+                .apply {
+                    if (qr.encodeUuid.isNotBlank()) add("encodeuuid", qr.encodeUuid)
+                }
                 .build()
 
             val req = Request.Builder()
@@ -411,7 +557,7 @@ object Cloud189TvClient {
                 .header("User-Agent", USER_AGENT)
                 .header("Accept", "application/json;charset=UTF-8")
                 .header("Origin", AUTH_BASE)
-                .header("Referer", "$AUTH_BASE/")
+                .header("Referer", qr.loginUrl.ifBlank { "$AUTH_BASE/" })
                 .apply {
                     if (qr.lt.isNotBlank()) header("lt", qr.lt)
                     if (qr.reqId.isNotBlank()) header("REQID", qr.reqId)
@@ -422,48 +568,79 @@ object Cloud189TvClient {
                 if (!resp.isSuccessful) {
                     return@runCatching Cloud189PollResult.Error("状态轮询失败（HTTP ${resp.code}）")
                 }
-                JSONObject(resp.body?.string().orEmpty())
+                val text = resp.body?.string().orEmpty()
+                runCatching { JSONObject(text) }.getOrNull()
+                    ?: return@runCatching Cloud189PollResult.Error("扫码状态返回格式异常，可尝试使用「网页/短信登录」")
             }
 
-            when (val status = json.optInt("status", Int.MIN_VALUE)) {
-                0 -> {
-                    val redirectUrl = json.optString("redirectUrl").trim()
-                    if (redirectUrl.isEmpty()) {
-                        return@runCatching Cloud189PollResult.Error("授权成功但未返回 redirectUrl，请重试")
-                    }
-                    val session = exchangeSessionByRedirect(client, redirectUrl)
-                        ?: return@runCatching Cloud189PollResult.Error(
-                            formatLoginError("换取天翼云盘会话失败，请检查是否开启设备锁")
-                        )
-                    Cloud189PollResult.Success(session)
+            val status = json.optInt("status", Int.MIN_VALUE)
+            val msg = json.optString("msg").ifBlank { json.optString("message") }
+
+            val classified = classifyQrPollStatus(status, msg)
+            if (classified != null) return@runCatching classified
+
+            if (status == 0) {
+                val dataObj = json.optJSONObject("data")
+                val rawRedirect = json.optString("redirectUrl")
+                    .ifBlank { json.optString("redirectURL") }
+                    .ifBlank { json.optString("toUrl") }
+                    .ifBlank { json.optString("url") }
+                    .ifBlank { dataObj?.optString("redirectUrl").orEmpty() }
+                    .ifBlank { dataObj?.optString("toUrl").orEmpty() }
+                    .trim()
+                if (rawRedirect.isEmpty()) {
+                    return@runCatching Cloud189PollResult.Error(
+                        "授权成功但未返回 redirectUrl，请刷新二维码或使用「网页/短信登录」",
+                        isTerminal = true,
+                    )
                 }
-                -106 -> Cloud189PollResult.Scanned
-                -11001 -> Cloud189PollResult.Expired
-                -11002 -> Cloud189PollResult.Cancelled
-                -100, -11000, 1, 1000, Int.MIN_VALUE -> Cloud189PollResult.Pending
-                else -> {
-                    val msg = json.optString("msg").ifBlank { json.optString("message") }
-                    if (msg.contains("扫描") && msg.contains("确认")) {
-                        Cloud189PollResult.Scanned
-                    } else if (msg.contains("过期") || msg.contains("失效")) {
-                        Cloud189PollResult.Expired
-                    } else if (msg.contains("取消")) {
-                        Cloud189PollResult.Cancelled
-                    } else if (msg.contains("设备锁") || msg.contains("50002")) {
-                        Cloud189PollResult.Error(formatLoginError(msg))
-                    } else {
-                        Cloud189PollResult.Pending
-                    }
+                val (session, errDetail) = exchangeSessionByRedirect(client, resolveRedirectAbsolute(rawRedirect))
+                if (session == null) {
+                    return@runCatching Cloud189PollResult.Error(
+                        formatLoginError(errDetail ?: "换取天翼云盘会话失败，请检查是否开启设备锁，或改用「网页/短信登录」"),
+                        isTerminal = true,
+                    )
                 }
+                Cloud189PollResult.Success(session)
+            } else {
+                Cloud189PollResult.Pending
             }
         }.getOrElse { err ->
             Cloud189PollResult.Error(formatLoginError(err.message))
         }
     }
 
-    private fun exchangeSessionByRedirect(client: OkHttpClient, redirectUrl: String): Cloud189Session? {
-        // 先跟随 redirectUrl，让 CookieJar 收集 SSON / 会话 Cookie
+    /**
+     * 供内嵌 WebView 网页/短信登录成功后换取天翼云盘 API Session：
+     * 将 WebView CookieManager 的 Cookie 注入临时 CookieJar 后执行 redirectUrl 交换。
+     */
+    suspend fun exchangeSessionFromWebLogin(
+        redirectUrl: String,
+        cookieHeaders: Map<String, String>,
+    ): Result<Cloud189Session> = withContext(Dispatchers.IO) {
+        runCatching {
+            val jar = InMemoryCookieJar()
+            cookieHeaders.forEach { (urlStr, cookieLine) ->
+                val httpUrl = urlStr.toHttpUrlOrNull() ?: return@forEach
+                val parsed = cookieLine.split(';')
+                    .mapNotNull { part -> Cookie.parse(httpUrl, part.trim()) }
+                if (parsed.isNotEmpty()) {
+                    jar.saveFromResponse(httpUrl, parsed)
+                }
+            }
+            val client = clientWithCookies(jar)
+            val absolute = resolveRedirectAbsolute(redirectUrl)
+            val (session, errDetail) = exchangeSessionByRedirect(client, absolute)
+            session ?: error(formatLoginError(errDetail ?: "未能从网页登录结果换取天翼云盘会话"))
+        }
+    }
+
+    private fun exchangeSessionByRedirect(
+        client: OkHttpClient,
+        redirectUrl: String,
+    ): Pair<Cloud189Session?, String?> {
         var accessTokenHint = redirectUrl.toHttpUrlOrNull()?.queryParameter("accessToken").orEmpty()
+        var finalRedirectUrl = redirectUrl
         runCatching {
             val followReq = Request.Builder()
                 .url(redirectUrl)
@@ -471,42 +648,61 @@ object Cloud189TvClient {
                 .header("User-Agent", USER_AGENT)
                 .build()
             client.newCall(followReq).execute().use { resp ->
+                finalRedirectUrl = resp.request.url.toString()
                 if (accessTokenHint.isBlank()) {
                     accessTokenHint = resp.request.url.queryParameter("accessToken").orEmpty()
                 }
             }
         }
 
-        val sessionUrl = "$API_BASE/getSessionForPC.action" +
-            "?redirectURL=${URLEncoder.encode(redirectUrl, "UTF-8")}" +
-            "&clientType=$CLIENT_TYPE_PC" +
-            "&version=$CLIENT_VERSION" +
-            "&channelId=$CHANNEL_ID"
+        val candidates = listOf(finalRedirectUrl, redirectUrl)
+            .filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
+            .distinct()
 
-        val sessionReq = Request.Builder()
-            .url(sessionUrl)
-            .get()
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "application/json;charset=UTF-8")
-            .build()
+        var lastError: String? = null
+        for (candidate in candidates) {
+            val sessionUrl = "$API_BASE/getSessionForPC.action" +
+                "?redirectURL=${URLEncoder.encode(candidate, "UTF-8")}" +
+                "&appId=$APP_ID_PC" +
+                "&clientType=$CLIENT_TYPE_PC" +
+                "&version=$CLIENT_VERSION" +
+                "&channelId=$CHANNEL_ID" +
+                "&noCache=${System.currentTimeMillis()}"
 
-        client.newCall(sessionReq).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            val parsed = parseSessionPayload(raw)
-            if (parsed != null) {
-                return if (parsed.accessToken.isBlank() && accessTokenHint.isNotBlank()) {
-                    parsed.copy(accessToken = accessTokenHint)
-                } else {
-                    parsed
+            val sessionReq = Request.Builder()
+                .url(sessionUrl)
+                .get()
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json;charset=UTF-8")
+                .header("Referer", "$WEB_BASE/")
+                .build()
+
+            val result = runCatching {
+                client.newCall(sessionReq).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val parsed = parseSessionPayload(raw)
+                    if (parsed != null) {
+                        val enriched = if (parsed.accessToken.isBlank() && accessTokenHint.isNotBlank()) {
+                            parsed.copy(accessToken = accessTokenHint)
+                        } else {
+                            parsed
+                        }
+                        return@use enriched to null
+                    }
+                    val detail = extractSessionError(raw)
+                    null to (detail.ifBlank { "会话交换失败（HTTP ${resp.code}）" })
                 }
-            }
+            }.getOrElse { err -> null to (err.message ?: "会话交换网络异常") }
+
+            if (result.first != null) return result
+            if (!result.second.isNullOrBlank()) lastError = result.second
         }
 
-        // 回退：若 redirectUrl 已带 accessToken，尝试使用 accessToken 直接获取 session
         if (accessTokenHint.isNotBlank()) {
-            return refreshSessionByAccessToken(accessTokenHint)
+            val refreshed = refreshSessionByAccessToken(accessTokenHint)
+            if (refreshed != null) return refreshed to null
         }
-        return null
+        return null to lastError
     }
 
     private fun refreshSessionByAccessToken(accessToken: String): Cloud189Session? {

@@ -750,8 +750,8 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             result.onSuccess {
-                val hint = if (includeCredentials) "（已含全部账号密码与夸克登录信息）"
-                else "（已含夸克登录信息）"
+                val hint = if (includeCredentials) "（已含全部账号密码、夸克与天翼登录信息）"
+                else "（已含夸克与天翼登录信息）"
                 showToast("设置已导出$hint")
             }.onFailure { err ->
                 showToast("导出设置失败：${err.message ?: "未知错误"}")
