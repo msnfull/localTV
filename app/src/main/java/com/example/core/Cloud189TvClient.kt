@@ -143,6 +143,9 @@ object Cloud189TvClient {
         OPEN_HMAC,
         OPEN_MD5_WEB,
         OPEN_MD5_PC,
+        OPEN_HMAC_ACCESS_TOKEN,
+        OPEN_MD5_ACCESS_TOKEN,
+        PC_ROOT_LEGACY_HMAC,
     }
 
     private val apiClient: OkHttpClient by lazy {
@@ -165,9 +168,14 @@ object Cloud189TvClient {
         }
     }
 
+    private fun authModeCacheKey(accountId: String, useFamilyKey: Boolean): String =
+        "$accountId:${if (useFamilyKey) "f" else "p"}"
+
     fun clearSession(accountId: String) {
         sessionCache.remove(accountId)
         preferredAuthMode.remove(accountId)
+        preferredAuthMode.remove(authModeCacheKey(accountId, useFamilyKey = false))
+        preferredAuthMode.remove(authModeCacheKey(accountId, useFamilyKey = true))
     }
 
     // ---------------- URI 编解码 ----------------
@@ -255,15 +263,30 @@ object Cloud189TvClient {
         return hmacSha1Hex(canonical, sessionSecret)
     }
 
+    fun signAccessTokenRequest(
+        accessToken: String,
+        sessionSecret: String,
+        method: String,
+        requestUri: String,
+        dateHeader: String,
+    ): String {
+        val canonical = "AccessToken=$accessToken&Operate=${method.uppercase(Locale.US)}&RequestURI=$requestUri&Date=$dateHeader"
+        return hmacSha1Hex(canonical, sessionSecret)
+    }
+
     fun signOpenApiParams(
         queryParams: List<Pair<String, String>>,
         timestampMs: Long,
         appKey: String,
+        accessToken: String = "",
     ): String {
         val sorted = sortedMapOf<String, String>()
         queryParams.forEach { (k, v) -> sorted[k] = v }
         sorted["Timestamp"] = timestampMs.toString()
         sorted["AppKey"] = appKey
+        if (accessToken.isNotBlank()) {
+            sorted["AccessToken"] = accessToken
+        }
         val canonical = sorted.entries.joinToString("&") { "${it.key}=${it.value}" }
         return md5Hex(canonical)
     }
@@ -853,17 +876,31 @@ object Cloud189TvClient {
             lower.contains("invalid_session")
     }
 
-    private fun isSignatureOrDateError(resp: SignedResponse): Boolean {
-        if (resp.code == 404) return true
-        val lower = resp.body.lowercase(Locale.ROOT)
+    internal fun isSignatureOrDateError(httpCode: Int, body: String): Boolean {
+        if (httpCode == 404) return true
+        val lower = body.lowercase(Locale.ROOT)
         return lower.contains("date/signature") ||
             lower.contains("invalidsignature") ||
-            lower.contains("signature") && lower.contains("null") ||
-            lower.contains("signature is invalid") ||
-            lower.contains("signature error") ||
             lower.contains("invalid_signature") ||
-            lower.contains("timestamp") && (lower.contains("null") || lower.contains("invalid"))
+            lower.contains("accesstokensignature") ||
+            (lower.contains("signature") && (
+                lower.contains("null") ||
+                    lower.contains("invalid") ||
+                    lower.contains("error") ||
+                    lower.contains("not match") ||
+                    lower.contains("mismatch") ||
+                    lower.contains("fail")
+                )) ||
+            (lower.contains("not match") && lower.contains("sign")) ||
+            (lower.contains("timestamp") && (
+                lower.contains("null") ||
+                    lower.contains("invalid") ||
+                    lower.contains("expire")
+                ))
     }
+
+    private fun isSignatureOrDateError(resp: SignedResponse): Boolean =
+        isSignatureOrDateError(resp.code, resp.body)
 
     private fun executeSignedGet(
         sessionKey: String,
@@ -875,14 +912,16 @@ object Cloud189TvClient {
     ): SignedResponse {
         val requestPath = when (mode) {
             ApiAuthMode.PC_LEGACY_HMAC -> openRequestPath.removePrefix("/open")
+            ApiAuthMode.PC_ROOT_LEGACY_HMAC -> openRequestPath.removePrefix("/open/file").removePrefix("/open")
             else -> openRequestPath
         }
+        val usesMd5 = mode == ApiAuthMode.OPEN_MD5_WEB ||
+            mode == ApiAuthMode.OPEN_MD5_PC ||
+            mode == ApiAuthMode.OPEN_MD5_ACCESS_TOKEN
         val effectiveParams = buildList {
             addAll(queryParams)
-            if (mode == ApiAuthMode.OPEN_MD5_WEB || mode == ApiAuthMode.OPEN_MD5_PC) {
-                if (none { it.first.equals("noCache", true) }) {
-                    add("noCache" to Math.random().toString())
-                }
+            if (usesMd5 && none { it.first.equals("noCache", true) }) {
+                add("noCache" to Math.random().toString())
             }
         }
         val queryString = effectiveParams.joinToString("&") { (k, v) ->
@@ -898,7 +937,7 @@ object Cloud189TvClient {
             .header("User-Agent", USER_AGENT)
 
         when (mode) {
-            ApiAuthMode.PC_LEGACY_HMAC -> {
+            ApiAuthMode.PC_LEGACY_HMAC, ApiAuthMode.PC_ROOT_LEGACY_HMAC -> {
                 val dateHeader = rfc1123Date()
                 val sig = signSessionRequest(
                     sessionKey = sessionKey,
@@ -942,9 +981,35 @@ object Cloud189TvClient {
                     .header("X-Request-Date", dateHeader)
                     .header("Signature", sig)
                     .header("SessionKey", sessionKey)
-                    .apply {
-                        if (accessToken.isNotBlank()) header("Accesstoken", accessToken)
-                    }
+            }
+            ApiAuthMode.OPEN_HMAC_ACCESS_TOKEN -> {
+                val dateHeader = rfc1123Date()
+                val sig = signAccessTokenRequest(
+                    accessToken = accessToken,
+                    sessionSecret = sessionSecret,
+                    method = "GET",
+                    requestUri = requestPath,
+                    dateHeader = dateHeader,
+                )
+                reqBuilder
+                    .header("Sign-Type", "1")
+                    .header("Date", dateHeader)
+                    .header("X-Request-Date", dateHeader)
+                    .header("Signature", sig)
+                    .header("AccessToken", accessToken)
+            }
+            ApiAuthMode.OPEN_MD5_ACCESS_TOKEN -> {
+                val ts = System.currentTimeMillis()
+                val sig = signOpenApiParams(effectiveParams, ts, APP_KEY_OPEN, accessToken = accessToken)
+                val dateHeader = rfc1123Date(ts)
+                reqBuilder
+                    .header("Sign-Type", "1")
+                    .header("Timestamp", ts.toString())
+                    .header("AppKey", APP_KEY_OPEN)
+                    .header("Date", dateHeader)
+                    .header("X-Request-Date", dateHeader)
+                    .header("Signature", sig)
+                    .header("AccessToken", accessToken)
             }
         }
 
@@ -991,7 +1056,8 @@ object Cloud189TvClient {
                 s.sessionKey to s.sessionSecret
             }
 
-        val preferred = preferredAuthMode[account.id]
+        val cacheKey = authModeCacheKey(account.id, useFamilyKey)
+        val preferred = preferredAuthMode[cacheKey]
         val orderedModes = buildList {
             if (preferred != null) add(preferred)
             ApiAuthMode.entries.forEach { if (it != preferred) add(it) }
@@ -1001,6 +1067,10 @@ object Cloud189TvClient {
         var lastError: String? = null
 
         for (mode in orderedModes) {
+            if (mode == ApiAuthMode.PC_ROOT_LEGACY_HMAC && useFamilyKey) continue
+            val requiresAccessToken = mode == ApiAuthMode.OPEN_HMAC_ACCESS_TOKEN || mode == ApiAuthMode.OPEN_MD5_ACCESS_TOKEN
+            if (requiresAccessToken && session.accessToken.isBlank()) continue
+
             val (k1, s1) = pickKey(session)
             var resp = executeSignedGet(k1, s1, session.accessToken, requestPath, queryParams, mode)
             if (isSessionInvalid(resp)) {
@@ -1008,7 +1078,9 @@ object Cloud189TvClient {
                 if (refreshed != null) {
                     session = refreshed
                     val (k2, s2) = pickKey(session)
-                    resp = executeSignedGet(k2, s2, session.accessToken, requestPath, queryParams, mode)
+                    if (!requiresAccessToken || session.accessToken.isNotBlank()) {
+                        resp = executeSignedGet(k2, s2, session.accessToken, requestPath, queryParams, mode)
+                    }
                 }
             }
             lastResp = resp
@@ -1016,7 +1088,7 @@ object Cloud189TvClient {
             if (resp.code in 200..299) {
                 val json = runCatching { JSONObject(resp.body) }.getOrNull()
                 if (json != null && isSuccessJson(json)) {
-                    preferredAuthMode[account.id] = mode
+                    preferredAuthMode[cacheKey] = mode
                     return Result.success(json)
                 }
                 val errMsg = parseApiErrorMessage(resp.body)

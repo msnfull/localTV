@@ -554,5 +554,36 @@ class LocalTvLogicTest {
             openSig,
         )
         assertEquals(32, openSig.length)
+
+        val openAtSig = Cloud189TvClient.signOpenApiParams(
+            queryParams = listOf("folderId" to "-11", "pageNum" to "1"),
+            timestampMs = 1700000000000L,
+            appKey = Cloud189TvClient.APP_KEY_OPEN,
+            accessToken = "tok_123",
+        )
+        assertEquals(
+            Cloud189TvClient.md5Hex("AccessToken=tok_123&AppKey=600100422&Timestamp=1700000000000&folderId=-11&pageNum=1"),
+            openAtSig,
+        )
+
+        val atHmacSig = Cloud189TvClient.signAccessTokenRequest(
+            accessToken = "tok_123",
+            sessionSecret = "secret",
+            method = "get",
+            requestUri = "/open/file/listFiles.action",
+            dateHeader = "Sat, 26 Dec 2026 10:00:00 GMT",
+        )
+        assertEquals(
+            Cloud189TvClient.hmacSha1Hex(
+                "AccessToken=tok_123&Operate=GET&RequestURI=/open/file/listFiles.action&Date=Sat, 26 Dec 2026 10:00:00 GMT",
+                "secret",
+            ),
+            atHmacSig,
+        )
+
+        assertTrue(Cloud189TvClient.isSignatureOrDateError(400, """{"errorCode":"AccessTokenSignature","errorMsg":"accessTokenSignature is not match"}"""))
+        assertTrue(Cloud189TvClient.isSignatureOrDateError(200, """{"res_code":"InvalidSignature","res_message":"date/signature is null"}"""))
+        assertTrue(Cloud189TvClient.isSignatureOrDateError(404, "not found"))
+        assertFalse(Cloud189TvClient.isSignatureOrDateError(400, """{"errorCode":"FileNotFound","errorMsg":"folder does not exist"}"""))
     }
 }
