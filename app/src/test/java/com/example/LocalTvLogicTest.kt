@@ -2,6 +2,8 @@ package com.example
 
 import com.example.core.AlistClient
 import com.example.core.PlaybackProgress
+import com.example.core.Cloud189Node
+import com.example.core.Cloud189TvClient
 import com.example.core.QuarkTvClient
 import com.example.core.RemoteThumbPolicy
 import com.example.core.SavedSource
@@ -433,5 +435,73 @@ class LocalTvLogicTest {
 
         assertTrue(shouldAutoExtractVideoFrame("alist://a1/m.mkv", RemoteThumbPolicy.LAN_ONLY, "http://192.168.1.10:5244"))
         assertFalse(shouldAutoExtractVideoFrame("alist://a1/m.mkv", RemoteThumbPolicy.LAN_ONLY, "https://list.example.com"))
+
+        // Cloud 189 always disallowed from auto frame extraction
+        assertTrue(isRemoteMediaUri("cloud189://c1/p:123/a.mp4"))
+        assertFalse(shouldAutoExtractVideoFrame("cloud189://c1/p:123/a.mp4", RemoteThumbPolicy.OFF))
+        assertFalse(shouldAutoExtractVideoFrame("cloud189://c1/p:123/a.mp4", RemoteThumbPolicy.LAN_ONLY))
+        assertFalse(shouldAutoExtractVideoFrame("cloud189://c1/p:123/a.mp4", RemoteThumbPolicy.ALL))
+    }
+
+    @Test
+    fun `cloud189 uri signing session parsing and folder resolution work`() {
+        val acc = StorageAccount(
+            id = "c1",
+            name = "天翼云盘",
+            serverUrl = Cloud189TvClient.API_BASE,
+            protocol = StorageProtocol.CLOUD_189_TV,
+            cloud189SessionKey = "sk_1",
+            cloud189SessionSecret = "ss_1",
+        )
+        assertEquals("cloud189://c1/root", acc.rootUriString)
+        assertEquals("cloud189://c1/root", Cloud189TvClient.buildRootUri("c1"))
+
+        val personalNode = Cloud189TvClient.personalNodeId("12345")
+        val personalUri = Cloud189TvClient.buildUri("c1", personalNode, "动画片+4K")
+        assertEquals("c1" to "p:12345", Cloud189TvClient.parseUri(personalUri))
+        assertEquals("动画片+4K", Cloud189TvClient.displayNameFromUri(personalUri))
+        assertEquals(Cloud189Node.Personal("12345"), Cloud189TvClient.parseNode("p:12345"))
+
+        val familyNode = Cloud189TvClient.familyNodeId("987", "555")
+        val familyUri = Cloud189TvClient.buildUri("c1", familyNode, "家庭云")
+        assertEquals("c1" to "f:987:555", Cloud189TvClient.parseUri(familyUri))
+        assertEquals(Cloud189Node.Family("987", "555"), Cloud189TvClient.parseNode("f:987:555"))
+        assertEquals(Cloud189Node.VirtualRoot, Cloud189TvClient.parseNode("root"))
+
+        val rootSrc = SavedSource("cloud189://c1/root", "我的天翼", isSafTree = false, accountId = "c1")
+        assertTrue(rootSrc.isCloud189)
+        assertTrue(rootSrc.isWebDav)
+        assertTrue(isUriUnderSource(personalUri, rootSrc))
+        assertTrue(isUriUnderSource(familyUri, rootSrc))
+        assertEquals("我的天翼", resolveFolderDisplayPath("cloud189://c1/root", listOf(rootSrc)))
+        assertEquals("我的天翼 / 动画片+4K", resolveFolderDisplayPath(personalUri, listOf(rootSrc)))
+
+        // HMAC-SHA1 canonical request signing
+        val sig = Cloud189TvClient.signSessionRequest(
+            sessionKey = "sk",
+            sessionSecret = "secret",
+            method = "get",
+            requestUri = "/open/file/listFiles.action",
+            dateHeader = "Sat, 26 Dec 2026 10:00:00 GMT",
+        )
+        val expected = Cloud189TvClient.hmacSha1Hex(
+            "SessionKey=sk&Operate=GET&RequestURI=/open/file/listFiles.action&Date=Sat, 26 Dec 2026 10:00:00 GMT",
+            "secret",
+        )
+        assertEquals(expected, sig)
+        assertEquals(40, sig.length)
+
+        // XML session parsing (JSONObject is verified in Robolectric test)
+        val xmlSession = Cloud189TvClient.parseSessionPayload(
+            "<userSession><sessionKey>skX</sessionKey><sessionSecret>ssX</sessionSecret><accessToken>atX</accessToken></userSession>"
+        )
+        assertEquals("skX", xmlSession?.sessionKey)
+        assertEquals("ssX", xmlSession?.sessionSecret)
+        assertEquals("atX", xmlSession?.accessToken)
+
+        assertEquals(
+            "https://download.cloud.189.cn/f?a=1&b=2",
+            Cloud189TvClient.normalizeDownloadUrl("https://download.cloud.189.cn/f?a=1&amp;b=2"),
+        )
     }
 }

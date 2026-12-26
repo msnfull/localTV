@@ -485,10 +485,12 @@ fun PlayerScreen(
             ?: 0L
         resolveStreamJob?.cancel()
         val isQuarkEntry = entry.uriString.startsWith("quark://", ignoreCase = true)
+        val isCloud189Entry = entry.uriString.startsWith("cloud189://", ignoreCase = true)
         val isRemote = entry.uriString.startsWith("http://", ignoreCase = true) ||
             entry.uriString.startsWith("https://", ignoreCase = true) ||
             entry.uriString.startsWith("alist://", ignoreCase = true) ||
-            isQuarkEntry
+            isQuarkEntry ||
+            isCloud189Entry
         activeStreamLabel = null
         networkSpeedBytesPerSec = 0L
         bytesTransferredCounter.set(0L)

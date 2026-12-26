@@ -338,16 +338,21 @@ class ThumbnailEngine(private val context: Context) {
     private fun fetchRemoteImageBitmap(imageUrl: String, sourceUriString: String): Bitmap? {
         return try {
             val isQuark = sourceUriString.startsWith("quark://", ignoreCase = true)
+            val isCloud189 = sourceUriString.startsWith("cloud189://", ignoreCase = true)
             val reqBuilder = Request.Builder()
                 .url(imageUrl)
                 .get()
                 .header(
                     "User-Agent",
-                    if (isQuark) QuarkTvClient.USER_AGENT else "LocalTV-Android/4.0",
+                    when {
+                        isQuark -> QuarkTvClient.USER_AGENT
+                        isCloud189 -> Cloud189TvClient.USER_AGENT
+                        else -> "LocalTV-Android/4.0"
+                    },
                 )
             if (isQuark) {
                 reqBuilder.header("Referer", "https://pan.quark.cn/")
-            } else if (WebDavClient.isSameOrigin(imageUrl, sourceUriString)) {
+            } else if (!isCloud189 && WebDavClient.isSameOrigin(imageUrl, sourceUriString)) {
                 authHeaderProvider?.invoke(sourceUriString)?.let { reqBuilder.header("Authorization", it) }
             }
             WebDavClient.httpClient.newCall(reqBuilder.build()).execute().use { resp ->

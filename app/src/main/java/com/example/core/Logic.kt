@@ -354,7 +354,8 @@ fun extractUriPath(uriString: String?): String? {
     val docMarker = "/document/"
     val treeMarker = "/tree/"
     val rawPath = when {
-        decoded.startsWith("quark://", ignoreCase = true) ||
+        decoded.startsWith("cloud189://", ignoreCase = true) ||
+            decoded.startsWith("quark://", ignoreCase = true) ||
             decoded.startsWith("alist://", ignoreCase = true) -> {
             val noQuery = decoded.substringBefore('?')
             val schemeEnd = noQuery.indexOf("://") + 3
@@ -395,6 +396,15 @@ fun isUriUnderSource(targetUriString: String?, source: SavedSource): Boolean {
             return true
         }
     }
+    if (source.isCloud189 && targetUriString.startsWith("cloud189://", ignoreCase = true)) {
+        val srcId = source.accountId ?: source.uriString.removePrefix("cloud189://").substringBefore('/')
+        val tgtId = targetUriString.removePrefix("cloud189://").substringBefore('/')
+        if (srcId.isNotBlank() && srcId.equals(tgtId, ignoreCase = true) &&
+            source.uriString.endsWith("/${Cloud189TvClient.NODE_ROOT}", ignoreCase = true)
+        ) {
+            return true
+        }
+    }
     val targetPath = extractUriPath(targetUriString) ?: return false
     val rootPath = extractUriPath(source.uriString) ?: return false
     return targetPath == rootPath || targetPath.startsWith("$rootPath/")
@@ -415,6 +425,23 @@ fun resolveFolderDisplayPath(
 
     // 精确匹配根目录
     sources.firstOrNull { it.uriString == candidate }?.let { return it.displayName }
+
+    // 天翼云盘 目录 URI 形如 cloud189://<id>/<nodeId>/<encodedFolderName>
+    if (candidate.startsWith("cloud189://", ignoreCase = true)) {
+        val rest = candidate.substring("cloud189://".length).substringBefore('?')
+        val parts = rest.split('/').filter { it.isNotBlank() }
+        val accountId = parts.getOrNull(0)
+        val rootSrc = sources.firstOrNull { src ->
+            src.isCloud189 && (src.accountId == accountId || src.uriString.startsWith("cloud189://$accountId/", true))
+        }
+        val folderName = parts.getOrNull(2)?.let { decodeUriSafe(it.replace("+", "%2B")) }
+        return when {
+            rootSrc != null && !folderName.isNullOrBlank() -> "${rootSrc.displayName} / $folderName"
+            rootSrc != null -> rootSrc.displayName
+            !folderName.isNullOrBlank() -> folderName
+            else -> "天翼云盘"
+        }
+    }
 
     // 夸克TV 目录 URI 形如 quark://<id>/<fid>/<encodedFolderName>
     if (candidate.startsWith("quark://", ignoreCase = true)) {
@@ -474,7 +501,8 @@ fun isRemoteMediaUri(uriString: String): Boolean =
     uriString.startsWith("http://", ignoreCase = true) ||
         uriString.startsWith("https://", ignoreCase = true) ||
         uriString.startsWith("alist://", ignoreCase = true) ||
-        uriString.startsWith("quark://", ignoreCase = true)
+        uriString.startsWith("quark://", ignoreCase = true) ||
+        uriString.startsWith("cloud189://", ignoreCase = true)
 
 /** 判断 HTTP/HTTPS 地址是否指向局域网 / 本机（用于「仅局域网」自动抽帧策略） */
 fun isLanHttpUrl(url: String): Boolean {
@@ -513,8 +541,10 @@ fun shouldAutoExtractVideoFrame(
     alistServerUrl: String? = null,
 ): Boolean {
     if (!isRemoteMediaUri(uriString)) return true
-    // 夸克网盘禁止自动抽视频帧（容易触发限流/403），改为优先使用 thumbnail_url 与最近观看截图
-    if (uriString.startsWith("quark://", ignoreCase = true)) return false
+    // 夸克网盘 / 天翼云盘禁止自动抽视频帧（容易触发限流/403），改为优先使用 thumbnail_url 与最近观看截图
+    if (uriString.startsWith("quark://", ignoreCase = true) ||
+        uriString.startsWith("cloud189://", ignoreCase = true)
+    ) return false
     return when (policy) {
         RemoteThumbPolicy.OFF -> false
         RemoteThumbPolicy.ALL -> true

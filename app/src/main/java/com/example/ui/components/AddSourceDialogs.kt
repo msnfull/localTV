@@ -78,6 +78,7 @@ fun TvAddFolderDialog(
     onSelectSystemSaf: () -> Unit,
     onDismiss: () -> Unit,
     onSelectQuarkQr: (() -> Unit)? = null,
+    onSelectCloud189Qr: (() -> Unit)? = null,
 ) {
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -125,13 +126,25 @@ fun TvAddFolderDialog(
                     )
                 }
 
+                if (onSelectCloud189Qr != null) {
+                    AddOptionCard(
+                        icon = LocalIcons.Cloud,
+                        title = "天翼云盘（TV 扫码登录）",
+                        subtitle = "手机天翼云盘 App 扫码直连，支持个人云与家庭云（参考 OpenList 天翼挂载方案）",
+                        onClick = onSelectCloud189Qr,
+                        modifier = Modifier
+                            .then(if (onSelectQuarkQr == null) Modifier.focusRequester(firstFocus) else Modifier)
+                            .testTag("add_option_cloud189_qr"),
+                    )
+                }
+
                 AddOptionCard(
                     icon = LocalIcons.Cloud,
                     title = "存储空间（WebDAV / Alist）",
                     subtitle = "借鉴 TVBox 多账号管理：支持添加、编辑、删除、测试连接与自动识别 Alist / WebDAV",
                     onClick = onSelectWebDav,
                     modifier = Modifier
-                        .then(if (onSelectQuarkQr == null) Modifier.focusRequester(firstFocus) else Modifier)
+                        .then(if (onSelectQuarkQr == null && onSelectCloud189Qr == null) Modifier.focusRequester(firstFocus) else Modifier)
                         .testTag("add_option_webdav"),
                 )
 

@@ -79,12 +79,15 @@ fun StorageManagerDialog(
     initialEditingAccount: StorageAccount? = null,
     openAddImmediately: Boolean = false,
     openQuarkQrImmediately: Boolean = false,
+    openCloud189QrImmediately: Boolean = false,
     onOpenAccountAfterLogin: ((StorageAccount) -> Unit)? = null,
 ) {
     var editingAccount by remember(initialEditingAccount) { mutableStateOf(initialEditingAccount) }
     var showCreateDialog by remember(openAddImmediately) { mutableStateOf(openAddImmediately) }
     var showQuarkQrDialog by remember(openQuarkQrImmediately) { mutableStateOf(openQuarkQrImmediately) }
     var rescanQuarkTarget by remember { mutableStateOf<StorageAccount?>(null) }
+    var showCloud189QrDialog by remember(openCloud189QrImmediately) { mutableStateOf(openCloud189QrImmediately) }
+    var rescanCloud189Target by remember { mutableStateOf<StorageAccount?>(null) }
     var pendingDelete by remember { mutableStateOf<StorageAccount?>(null) }
     var deleteMode by remember { mutableStateOf(false) }
 
@@ -102,6 +105,10 @@ fun StorageManagerDialog(
     BackHandler(enabled = true) {
         when {
             pendingDelete != null -> pendingDelete = null
+            showCloud189QrDialog || rescanCloud189Target != null -> {
+                showCloud189QrDialog = false
+                rescanCloud189Target = null
+            }
             showQuarkQrDialog || rescanQuarkTarget != null -> {
                 showQuarkQrDialog = false
                 rescanQuarkTarget = null
@@ -167,6 +174,15 @@ fun StorageManagerDialog(
                         modifier = Modifier
                             .then(if (accounts.isEmpty()) Modifier.focusRequester(addFocus) else Modifier)
                             .testTag("storage_quark_qr_button"),
+                    )
+                    StorageTopAction(
+                        icon = LocalIcons.Cloud,
+                        label = "天翼扫码",
+                        onClick = {
+                            rescanCloud189Target = null
+                            showCloud189QrDialog = true
+                        },
+                        modifier = Modifier.testTag("storage_cloud189_qr_button"),
                     )
                     StorageTopAction(
                         icon = Icons.Outlined.Add,
@@ -315,6 +331,28 @@ fun StorageManagerDialog(
         )
     }
 
+    if (showCloud189QrDialog || rescanCloud189Target != null) {
+        Cloud189QrLoginDialog(
+            existingAccount = rescanCloud189Target,
+            onLoginSuccess = { acc, autoSubs ->
+                val isNew = rescanCloud189Target == null
+                showCloud189QrDialog = false
+                rescanCloud189Target = null
+                rowStatuses.remove(acc.id)
+                onSaveAccount(acc, autoSubs)
+                if (isNew && !autoSubs && onOpenAccountAfterLogin != null) {
+                    onOpenAccountAfterLogin(acc)
+                } else if (isNew && autoSubs) {
+                    onDismiss()
+                }
+            },
+            onDismiss = {
+                showCloud189QrDialog = false
+                rescanCloud189Target = null
+            },
+        )
+    }
+
     editingAccount?.let { acc ->
         StorageAccountEditDialog(
             initial = acc,
@@ -324,12 +362,17 @@ fun StorageManagerDialog(
                 rowStatuses.remove(updated.id)
                 onSaveAccount(updated, false)
             },
-            onRescanQuark = if (acc.isQuarkTv) {
-                {
+            onRescanQuark = when {
+                acc.isQuarkTv -> ({
                     editingAccount = null
                     rescanQuarkTarget = acc
-                }
-            } else null,
+                })
+                acc.isCloud189Tv -> ({
+                    editingAccount = null
+                    rescanCloud189Target = acc
+                })
+                else -> null
+            },
             onDismiss = { editingAccount = null },
         )
     }
@@ -445,6 +488,7 @@ private fun StorageAccountRow(
                             )
                         }
                         val authLabel = when {
+                            account.isCloud189Tv -> if (account.cloud189SessionKey.isNotBlank()) "已扫码授权" else "需扫码"
                             account.isQuarkTv -> if (account.refreshToken.isNotBlank()) "已扫码授权" else "需扫码"
                             account.username.isNotBlank() && account.password.isNotBlank() -> "账号+密码"
                             account.password.isNotBlank() -> "已设密码"
@@ -458,11 +502,16 @@ private fun StorageAccountRow(
                         )
                     }
                     Text(
-                        text = if (account.isQuarkTv) {
-                            val modeLabel = if (account.quarkLinkMethod == "streaming") "转码流畅" else "原画直链"
-                            "夸克TV 直连 · $modeLabel"
-                        } else {
-                            "${account.normalizedServerUrl}${account.normalizedInitialPath}"
+                        text = when {
+                            account.isCloud189Tv -> {
+                                val spaceHint = if (account.cloud189FamilySessionKey.isNotBlank()) "个人云 + 家庭云" else "个人云直连"
+                                "天翼TV · $spaceHint"
+                            }
+                            account.isQuarkTv -> {
+                                val modeLabel = if (account.quarkLinkMethod == "streaming") "转码流畅" else "原画直链"
+                                "夸克TV 直连 · $modeLabel"
+                            }
+                            else -> "${account.normalizedServerUrl}${account.normalizedInitialPath}"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -642,6 +691,8 @@ fun StorageAccountEditDialog(
 ) {
     val isEdit = initial != null
     val isQuarkEdit = initial?.isQuarkTv == true
+    val isCloud189Edit = initial?.isCloud189Tv == true
+    val isQrCloudEdit = isQuarkEdit || isCloud189Edit
     var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
     var serverUrl by remember(initial) { mutableStateOf(initial?.serverUrl ?: "http://") }
     var initialPath by remember(initial) { mutableStateOf(initial?.initialPath ?: "/dav") }
@@ -673,16 +724,24 @@ fun StorageAccountEditDialog(
     fun buildCandidate(protoOverride: StorageProtocol = protocol): StorageAccount = StorageAccount(
         id = initial?.id ?: UUID.randomUUID().toString(),
         name = name.trim(),
-        serverUrl = if (isQuarkEdit) initial?.serverUrl.orEmpty() else serverUrl.trim(),
-        initialPath = if (isQuarkEdit) "" else initialPath.trim(),
-        username = if (isQuarkEdit) "" else username.trim(),
-        password = if (isQuarkEdit) "" else password,
-        protocol = if (isQuarkEdit) StorageProtocol.QUARK_TV else protoOverride,
+        serverUrl = if (isQrCloudEdit) initial?.serverUrl.orEmpty() else serverUrl.trim(),
+        initialPath = if (isQrCloudEdit) "" else initialPath.trim(),
+        username = if (isQrCloudEdit) "" else username.trim(),
+        password = if (isQrCloudEdit) "" else password,
+        protocol = when {
+            isCloud189Edit -> StorageProtocol.CLOUD_189_TV
+            isQuarkEdit -> StorageProtocol.QUARK_TV
+            else -> protoOverride
+        },
         addedAt = initial?.addedAt ?: System.currentTimeMillis(),
         deviceId = initial?.deviceId.orEmpty(),
         refreshToken = initial?.refreshToken.orEmpty(),
         queryToken = initial?.queryToken.orEmpty(),
         quarkLinkMethod = quarkLinkMethod,
+        cloud189SessionKey = initial?.cloud189SessionKey.orEmpty(),
+        cloud189SessionSecret = initial?.cloud189SessionSecret.orEmpty(),
+        cloud189FamilySessionKey = initial?.cloud189FamilySessionKey.orEmpty(),
+        cloud189FamilySessionSecret = initial?.cloud189FamilySessionSecret.orEmpty(),
     )
 
     Dialog(
@@ -709,7 +768,32 @@ fun StorageAccountEditDialog(
                     color = MaterialTheme.colorScheme.primary,
                 )
 
-                if (isQuarkEdit) {
+                if (isCloud189Edit) {
+                    LabeledTvField(
+                        label = "空间名称",
+                        value = name,
+                        placeholder = "例如：天翼云盘 / 家庭云",
+                        onValueChange = { name = it },
+                        colors = textFieldColors,
+                        fieldModifier = Modifier
+                            .focusRequester(nameFocus)
+                            .testTag("storage_name_input"),
+                    )
+                    if (onRescanQuark != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            StorageTopAction(
+                                icon = LocalIcons.Cloud,
+                                label = "重新扫码",
+                                onClick = onRescanQuark,
+                                modifier = Modifier.testTag("storage_edit_rescan_cloud189"),
+                            )
+                        }
+                    }
+                } else if (isQuarkEdit) {
                     LabeledTvField(
                         label = "空间名称",
                         value = name,
@@ -788,7 +872,9 @@ fun StorageAccountEditDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.width(68.dp),
                         )
-                        StorageProtocol.entries.filter { it != StorageProtocol.QUARK_TV }.forEach { p ->
+                        StorageProtocol.entries.filter {
+                            it != StorageProtocol.QUARK_TV && it != StorageProtocol.CLOUD_189_TV
+                        }.forEach { p ->
                             val selected = protocol == p
                             var focused by remember { mutableStateOf(false) }
                             val shape = RoundedCornerShape(10.dp)
@@ -932,7 +1018,7 @@ fun StorageAccountEditDialog(
                         label = if (testing) "测试中…" else "测试连接",
                         onClick = {
                             if (testing) return@StorageTopAction
-                            if (!isQuarkEdit) {
+                            if (!isQrCloudEdit) {
                                 val rawUrl = serverUrl.trim()
                                 if (rawUrl.isEmpty() || rawUrl == "http://" || rawUrl == "https://") {
                                     statusOk = false
@@ -965,7 +1051,7 @@ fun StorageAccountEditDialog(
                         label = "确定",
                         primary = true,
                         onClick = {
-                            if (!isQuarkEdit) {
+                            if (!isQrCloudEdit) {
                                 val rawUrl = serverUrl.trim()
                                 if (rawUrl.isEmpty() || rawUrl == "http://" || rawUrl == "https://") {
                                     statusOk = false
@@ -973,12 +1059,11 @@ fun StorageAccountEditDialog(
                                     return@StorageTopAction
                                 }
                             }
-                            val saveProto = if (isQuarkEdit) {
-                                StorageProtocol.QUARK_TV
-                            } else if (protocol == StorageProtocol.AUTO && detectedProtocol != null) {
-                                detectedProtocol!!
-                            } else {
-                                protocol
+                            val saveProto = when {
+                                isCloud189Edit -> StorageProtocol.CLOUD_189_TV
+                                isQuarkEdit -> StorageProtocol.QUARK_TV
+                                protocol == StorageProtocol.AUTO && detectedProtocol != null -> detectedProtocol!!
+                                else -> protocol
                             }
                             onSave(buildCandidate(saveProto), !isEdit && autoAddSubfolders)
                         },

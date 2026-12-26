@@ -216,7 +216,8 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
         val resetToRoot = firstCrumb != null &&
             (firstCrumb == account.rootUriString ||
                 firstCrumb.startsWith("alist://${account.id}") ||
-                firstCrumb.startsWith("quark://${account.id}"))
+                firstCrumb.startsWith("quark://${account.id}") ||
+                firstCrumb.startsWith("cloud189://${account.id}"))
         refreshHome()
         if (resetToRoot) {
             _uiState.update {

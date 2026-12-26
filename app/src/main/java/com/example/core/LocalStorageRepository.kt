@@ -32,6 +32,7 @@ class LocalStorageRepository(private val context: Context) {
 
     init {
         QuarkTvClient.onTokenRefreshed = ::updateQuarkTokens
+        Cloud189TvClient.onTokenRefreshed = ::updateCloud189Session
     }
 
     fun getLastDirectoryError(uriString: String?): String? =
@@ -91,6 +92,10 @@ class LocalStorageRepository(private val context: Context) {
                             refreshToken = obj.optString("refreshToken", ""),
                             queryToken = obj.optString("queryToken", ""),
                             quarkLinkMethod = obj.optString("quarkLinkMethod", "download").ifBlank { "download" },
+                            cloud189SessionKey = obj.optString("cloud189SessionKey", ""),
+                            cloud189SessionSecret = obj.optString("cloud189SessionSecret", ""),
+                            cloud189FamilySessionKey = obj.optString("cloud189FamilySessionKey", ""),
+                            cloud189FamilySessionSecret = obj.optString("cloud189FamilySessionSecret", ""),
                         )
                     )
                 }
@@ -115,38 +120,80 @@ class LocalStorageRepository(private val context: Context) {
         persistStorageAccounts(current)
     }
 
+    fun updateCloud189Session(accountId: String, session: Cloud189Session) {
+        if (accountId.isBlank() || session.sessionKey.isBlank() || session.sessionSecret.isBlank()) return
+        val current = loadStorageAccounts().toMutableList()
+        val idx = current.indexOfFirst { it.id == accountId }
+        if (idx < 0) return
+        val existing = current[idx]
+        val updated = existing.copy(
+            cloud189SessionKey = session.sessionKey,
+            cloud189SessionSecret = session.sessionSecret,
+            cloud189FamilySessionKey = session.familySessionKey.ifBlank { existing.cloud189FamilySessionKey },
+            cloud189FamilySessionSecret = session.familySessionSecret.ifBlank { existing.cloud189FamilySessionSecret },
+            queryToken = session.accessToken.ifBlank { existing.queryToken },
+            refreshToken = session.refreshToken.ifBlank { existing.refreshToken },
+            deviceId = session.loginName.ifBlank { existing.deviceId },
+        )
+        if (updated == existing) return
+        current[idx] = updated
+        persistStorageAccounts(current)
+    }
+
     fun saveStorageAccount(account: StorageAccount, addToHome: Boolean = true): SavedSource {
         val cleanId = account.id.ifBlank { UUID.randomUUID().toString() }
         val existing = loadStorageAccounts().firstOrNull { it.id == cleanId }
-        val finalAccount = if (account.protocol == StorageProtocol.QUARK_TV) {
-            val cleanName = account.name.trim().ifEmpty { "夸克网盘" }
-            if (existing?.refreshToken != account.refreshToken) {
-                QuarkTvClient.clearToken(cleanId)
+        val finalAccount = when (account.protocol) {
+            StorageProtocol.CLOUD_189_TV -> {
+                val cleanName = account.name.trim().ifEmpty { "天翼云盘" }
+                if (existing?.cloud189SessionKey != account.cloud189SessionKey) {
+                    Cloud189TvClient.clearSession(cleanId)
+                }
+                account.copy(
+                    id = cleanId,
+                    name = cleanName,
+                    serverUrl = Cloud189TvClient.API_BASE,
+                    initialPath = "",
+                    deviceId = account.deviceId.ifBlank { existing?.deviceId.orEmpty() },
+                    refreshToken = account.refreshToken.ifBlank { existing?.refreshToken.orEmpty() },
+                    queryToken = account.queryToken.ifBlank { existing?.queryToken.orEmpty() },
+                    cloud189SessionKey = account.cloud189SessionKey.ifBlank { existing?.cloud189SessionKey.orEmpty() },
+                    cloud189SessionSecret = account.cloud189SessionSecret.ifBlank { existing?.cloud189SessionSecret.orEmpty() },
+                    cloud189FamilySessionKey = account.cloud189FamilySessionKey.ifBlank { existing?.cloud189FamilySessionKey.orEmpty() },
+                    cloud189FamilySessionSecret = account.cloud189FamilySessionSecret.ifBlank { existing?.cloud189FamilySessionSecret.orEmpty() },
+                )
             }
-            account.copy(
-                id = cleanId,
-                name = cleanName,
-                serverUrl = QuarkTvClient.API_BASE,
-                initialPath = "",
-                deviceId = account.deviceId.ifBlank { existing?.deviceId.orEmpty() },
-                refreshToken = account.refreshToken.ifBlank { existing?.refreshToken.orEmpty() },
-                queryToken = account.queryToken.ifBlank { existing?.queryToken.orEmpty() },
-                quarkLinkMethod = account.quarkLinkMethod.ifBlank { "download" },
-            )
-        } else {
-            val cleanServer = WebDavClient.normalizeUrl(account.serverUrl)
-            val cleanPath = account.normalizedInitialPath
-            val cleanName = account.name.trim().ifEmpty {
-                WebDavClient.defaultDisplayName("$cleanServer$cleanPath")
+            StorageProtocol.QUARK_TV -> {
+                val cleanName = account.name.trim().ifEmpty { "夸克网盘" }
+                if (existing?.refreshToken != account.refreshToken) {
+                    QuarkTvClient.clearToken(cleanId)
+                }
+                account.copy(
+                    id = cleanId,
+                    name = cleanName,
+                    serverUrl = QuarkTvClient.API_BASE,
+                    initialPath = "",
+                    deviceId = account.deviceId.ifBlank { existing?.deviceId.orEmpty() },
+                    refreshToken = account.refreshToken.ifBlank { existing?.refreshToken.orEmpty() },
+                    queryToken = account.queryToken.ifBlank { existing?.queryToken.orEmpty() },
+                    quarkLinkMethod = account.quarkLinkMethod.ifBlank { "download" },
+                )
             }
-            AlistClient.clearToken(cleanId)
-            account.copy(
-                id = cleanId,
-                name = cleanName,
-                serverUrl = cleanServer,
-                initialPath = cleanPath,
-                username = account.username.trim(),
-            )
+            else -> {
+                val cleanServer = WebDavClient.normalizeUrl(account.serverUrl)
+                val cleanPath = account.normalizedInitialPath
+                val cleanName = account.name.trim().ifEmpty {
+                    WebDavClient.defaultDisplayName("$cleanServer$cleanPath")
+                }
+                AlistClient.clearToken(cleanId)
+                account.copy(
+                    id = cleanId,
+                    name = cleanName,
+                    serverUrl = cleanServer,
+                    initialPath = cleanPath,
+                    username = account.username.trim(),
+                )
+            }
         }
 
         val current = loadStorageAccounts().toMutableList()
@@ -156,7 +203,10 @@ class LocalStorageRepository(private val context: Context) {
         persistStorageAccounts(current)
 
         val rootUri = finalAccount.rootUriString
-        if (finalAccount.protocol != StorageProtocol.ALIST && finalAccount.protocol != StorageProtocol.QUARK_TV) {
+        if (finalAccount.protocol != StorageProtocol.ALIST &&
+            finalAccount.protocol != StorageProtocol.QUARK_TV &&
+            finalAccount.protocol != StorageProtocol.CLOUD_189_TV
+        ) {
             val creds = JSONObject()
                 .put("user", finalAccount.username)
                 .put("pass", finalAccount.password)
@@ -186,13 +236,15 @@ class LocalStorageRepository(private val context: Context) {
         persistStorageAccounts(remaining)
         AlistClient.clearToken(accountId)
         QuarkTvClient.clearToken(accountId)
+        Cloud189TvClient.clearSession(accountId)
 
         val targetRoot = target?.rootUriString
         val sources = loadSavedSources().filterNot { src ->
             src.accountId == accountId ||
                 (targetRoot != null && (src.uriString == targetRoot || src.uriString.startsWith("$targetRoot/"))) ||
                 src.uriString.startsWith("alist://$accountId") ||
-                src.uriString.startsWith("quark://$accountId")
+                src.uriString.startsWith("quark://$accountId") ||
+                src.uriString.startsWith("cloud189://$accountId")
         }
         persistSources(sources)
         if (targetRoot != null) {
@@ -207,6 +259,10 @@ class LocalStorageRepository(private val context: Context) {
      * - 返回 (实际识别协议, 根目录条目数)
      */
     suspend fun testStorageAccount(account: StorageAccount): Result<Pair<StorageProtocol, Int>> {
+        if (account.protocol == StorageProtocol.CLOUD_189_TV) {
+            return Cloud189TvClient.testConnection(account)
+                .map { StorageProtocol.CLOUD_189_TV to it }
+        }
         if (account.protocol == StorageProtocol.QUARK_TV) {
             return QuarkTvClient.testConnection(account)
                 .map { StorageProtocol.QUARK_TV to it }
@@ -219,6 +275,10 @@ class LocalStorageRepository(private val context: Context) {
             return Result.failure(IllegalArgumentException("请输入服务地址（例如 http://192.168.1.10:5244/）"))
         }
         return when (clean.protocol) {
+            StorageProtocol.CLOUD_189_TV -> {
+                Cloud189TvClient.testConnection(account)
+                    .map { StorageProtocol.CLOUD_189_TV to it }
+            }
             StorageProtocol.QUARK_TV -> {
                 QuarkTvClient.testConnection(account)
                     .map { StorageProtocol.QUARK_TV to it }
@@ -315,6 +375,10 @@ class LocalStorageRepository(private val context: Context) {
                     .put("refreshToken", acc.refreshToken)
                     .put("queryToken", acc.queryToken)
                     .put("quarkLinkMethod", acc.quarkLinkMethod)
+                    .put("cloud189SessionKey", acc.cloud189SessionKey)
+                    .put("cloud189SessionSecret", acc.cloud189SessionSecret)
+                    .put("cloud189FamilySessionKey", acc.cloud189FamilySessionKey)
+                    .put("cloud189FamilySessionSecret", acc.cloud189FamilySessionSecret)
             )
         }
         storageAccountsPrefs.edit().putString("accounts_json", arr.toString()).apply()
@@ -374,6 +438,7 @@ class LocalStorageRepository(private val context: Context) {
             uriString
         }
         val resolvedAccountId = accountId
+            ?: Cloud189TvClient.parseUri(cleanUri)?.first
             ?: QuarkTvClient.parseQuarkUri(cleanUri)?.first
             ?: AlistClient.parseAlistUri(cleanUri)?.first
         val current = loadSavedSources().filterNot { it.uriString == cleanUri }.toMutableList()
@@ -418,6 +483,7 @@ class LocalStorageRepository(private val context: Context) {
         val existingUris = current.mapTo(mutableSetOf()) { it.uriString }
         val resolvedAccountId = accountId
             ?: current.firstOrNull { it.uriString == cleanParent }?.accountId
+            ?: Cloud189TvClient.parseUri(cleanParent)?.first
             ?: QuarkTvClient.parseQuarkUri(cleanParent)?.first
             ?: AlistClient.parseAlistUri(cleanParent)?.first
 
@@ -430,6 +496,7 @@ class LocalStorageRepository(private val context: Context) {
             }
             if (!existingUris.add(cleanUri)) continue
             val childAccountId = resolvedAccountId
+                ?: Cloud189TvClient.parseUri(cleanUri)?.first
                 ?: QuarkTvClient.parseQuarkUri(cleanUri)?.first
                 ?: AlistClient.parseAlistUri(cleanUri)?.first
             toAdd += SavedSource(
@@ -458,7 +525,11 @@ class LocalStorageRepository(private val context: Context) {
         val target = WebDavClient.normalizeUrl(url)
         // 优先匹配新版 StorageAccount
         val matchedAccount = loadStorageAccounts()
-            .filter { it.protocol != StorageProtocol.ALIST }
+            .filter {
+                it.protocol != StorageProtocol.ALIST &&
+                    it.protocol != StorageProtocol.QUARK_TV &&
+                    it.protocol != StorageProtocol.CLOUD_189_TV
+            }
             .mapNotNull { acc ->
                 val root = acc.rootUriString
                 if (target == root || target.startsWith("$root/") || target == acc.normalizedServerUrl) {
@@ -502,6 +573,13 @@ class LocalStorageRepository(private val context: Context) {
         quarkMethodOverride: String? = null,
     ): ResolvedStream {
         return when {
+            uriString.startsWith("cloud189://", ignoreCase = true) -> {
+                val (accountId, nodeId) = Cloud189TvClient.parseUri(uriString)
+                    ?: return ResolvedStream(uriString)
+                val account = getStorageAccount(accountId) ?: return ResolvedStream(uriString)
+                Cloud189TvClient.resolveStreamBlocking(account, nodeId)
+                    ?: ResolvedStream(uriString)
+            }
             uriString.startsWith("quark://", ignoreCase = true) -> {
                 val (accountId, fid) = QuarkTvClient.parseQuarkUri(uriString)
                     ?: return ResolvedStream(uriString)
@@ -603,6 +681,9 @@ class LocalStorageRepository(private val context: Context) {
     suspend fun listDirectory(uriString: String, sortMode: SortMode): List<MediaEntry> = withContext(Dispatchers.IO) {
         lastDirErrors.remove(uriString)
         val rawEntries = when {
+            uriString.startsWith("cloud189://", true) -> {
+                listCloud189Directory(uriString)
+            }
             uriString.startsWith("quark://", true) -> {
                 listQuarkDirectory(uriString)
             }
@@ -636,6 +717,59 @@ class LocalStorageRepository(private val context: Context) {
         val res = QuarkTvClient.listDirectory(account, fid)
         val items = res.getOrElse { err ->
             lastDirErrors[uriString] = err.message ?: "夸克TV 目录读取失败"
+            return emptyList()
+        }
+        val subs = items
+            .filter { !it.isDirectory && isSubtitleName(it.name) }
+            .map { child ->
+                SubtitleEntry(
+                    key = child.uriString,
+                    name = child.name,
+                    uriString = child.uriString,
+                    extension = extensionOf(child.name),
+                )
+            }
+        return items.mapNotNull { child ->
+            when {
+                child.isDirectory -> MediaEntry(
+                    key = child.uriString,
+                    name = child.name,
+                    uriString = child.uriString,
+                    isDirectory = true,
+                    lastModified = child.lastModified,
+                )
+                isVideoName(child.name) -> {
+                    val (matchedList, hasMatch) = matchSubtitles(child.name, subs) { it.name }
+                    MediaEntry(
+                        key = child.uriString,
+                        name = child.name,
+                        uriString = child.uriString,
+                        isDirectory = false,
+                        sizeBytes = child.sizeBytes,
+                        lastModified = child.lastModified,
+                        extension = extensionOf(child.name).uppercase(),
+                        subtitleUris = matchedList,
+                        matchedSubtitleKey = if (hasMatch) matchedList.firstOrNull()?.key else null,
+                        remoteThumbUrl = child.thumbnailUrl,
+                    )
+                }
+                else -> null
+            }
+        }
+    }
+
+    private suspend fun listCloud189Directory(uriString: String): List<MediaEntry> {
+        val (accountId, nodeId) = Cloud189TvClient.parseUri(uriString) ?: run {
+            lastDirErrors[uriString] = "无效的天翼云盘地址"
+            return emptyList()
+        }
+        val account = getStorageAccount(accountId) ?: run {
+            lastDirErrors[uriString] = "天翼云盘账号已删除，请在「存储空间」中重新扫码"
+            return emptyList()
+        }
+        val res = Cloud189TvClient.listDirectory(account, nodeId)
+        val items = res.getOrElse { err ->
+            lastDirErrors[uriString] = err.message ?: "天翼云盘目录读取失败"
             return emptyList()
         }
         val subs = items
@@ -795,6 +929,7 @@ class LocalStorageRepository(private val context: Context) {
 
         val summary = when {
             dirs.isEmpty() && videos.isEmpty() -> when {
+                source.isCloud189 -> "天翼TV"
                 source.isQuark -> "夸克TV"
                 source.isAlist -> "Alist"
                 source.isWebDav -> "WebDAV"
@@ -1026,7 +1161,10 @@ class LocalStorageRepository(private val context: Context) {
     }
 
     suspend fun readSubtitleBytes(sub: SubtitleEntry): ByteArray? = withContext(Dispatchers.IO) {
-        if (sub.uriString.startsWith("quark://", true) || sub.uriString.startsWith("alist://", true)) {
+        if (sub.uriString.startsWith("cloud189://", true) ||
+            sub.uriString.startsWith("quark://", true) ||
+            sub.uriString.startsWith("alist://", true)
+        ) {
             val stream = resolvePlayableStreamBlocking(sub.uriString)
             if (!stream.url.startsWith("http://", true) && !stream.url.startsWith("https://", true)) {
                 return@withContext null
@@ -1229,7 +1367,8 @@ class LocalStorageRepository(private val context: Context) {
         val accountsArr = JSONArray()
         loadStorageAccounts().forEach { acc ->
             val isQuark = acc.protocol == StorageProtocol.QUARK_TV
-            val exportAccountCreds = includeCredentials || isQuark
+            val isCloud189 = acc.protocol == StorageProtocol.CLOUD_189_TV
+            val exportAccountCreds = includeCredentials || isQuark || isCloud189
             val obj = JSONObject()
                 .put("id", acc.id)
                 .put("name", acc.name)
@@ -1240,7 +1379,15 @@ class LocalStorageRepository(private val context: Context) {
                 .put("addedAt", acc.addedAt)
                 .put("deviceId", if (exportAccountCreds) acc.deviceId else "")
                 .put("quarkLinkMethod", acc.quarkLinkMethod)
-            if (isQuark) {
+            if (isCloud189) {
+                // 天翼云盘登录信息始终随备份导出，确保导入后无需重新扫码登录
+                obj.put("refreshToken", acc.refreshToken)
+                obj.put("queryToken", acc.queryToken)
+                obj.put("cloud189SessionKey", acc.cloud189SessionKey)
+                obj.put("cloud189SessionSecret", acc.cloud189SessionSecret)
+                obj.put("cloud189FamilySessionKey", acc.cloud189FamilySessionKey)
+                obj.put("cloud189FamilySessionSecret", acc.cloud189FamilySessionSecret)
+            } else if (isQuark) {
                 // 夸克网盘登录信息始终随备份导出，确保导入后无需重新扫码登录
                 obj.put("refreshToken", acc.refreshToken)
                 obj.put("queryToken", acc.queryToken)
@@ -1359,6 +1506,10 @@ class LocalStorageRepository(private val context: Context) {
                 val incomingDeviceId = obj.optString("deviceId", "")
                 val incomingRefresh = obj.optString("refreshToken", "")
                 val incomingQuery = obj.optString("queryToken", "")
+                val incoming189Sk = obj.optString("cloud189SessionKey", "")
+                val incoming189Ss = obj.optString("cloud189SessionSecret", "")
+                val incoming189Fsk = obj.optString("cloud189FamilySessionKey", "")
+                val incoming189Fss = obj.optString("cloud189FamilySessionSecret", "")
                 val mergedAcc = StorageAccount(
                     id = id,
                     name = obj.optString("name", existing?.name ?: "存储空间"),
@@ -1372,9 +1523,15 @@ class LocalStorageRepository(private val context: Context) {
                     refreshToken = incomingRefresh.ifBlank { existing?.refreshToken.orEmpty() },
                     queryToken = incomingQuery.ifBlank { existing?.queryToken.orEmpty() },
                     quarkLinkMethod = obj.optString("quarkLinkMethod", "download").ifBlank { "download" },
+                    cloud189SessionKey = incoming189Sk.ifBlank { existing?.cloud189SessionKey.orEmpty() },
+                    cloud189SessionSecret = incoming189Ss.ifBlank { existing?.cloud189SessionSecret.orEmpty() },
+                    cloud189FamilySessionKey = incoming189Fsk.ifBlank { existing?.cloud189FamilySessionKey.orEmpty() },
+                    cloud189FamilySessionSecret = incoming189Fss.ifBlank { existing?.cloud189FamilySessionSecret.orEmpty() },
                 )
                 currentMap[id] = mergedAcc
-                if (mergedAcc.protocol == StorageProtocol.QUARK_TV && mergedAcc.refreshToken.isNotBlank()) {
+                if (mergedAcc.protocol == StorageProtocol.CLOUD_189_TV) {
+                    Cloud189TvClient.clearSession(id)
+                } else if (mergedAcc.protocol == StorageProtocol.QUARK_TV && mergedAcc.refreshToken.isNotBlank()) {
                     QuarkTvClient.clearToken(id)
                 } else if (mergedAcc.protocol != StorageProtocol.ALIST && mergedAcc.protocol != StorageProtocol.QUARK_TV) {
                     val creds = JSONObject()

@@ -1,0 +1,913 @@
+package com.example.core
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.FormBody
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+data class Cloud189Session(
+    val sessionKey: String,
+    val sessionSecret: String,
+    val familySessionKey: String = "",
+    val familySessionSecret: String = "",
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val loginName: String = "",
+)
+
+data class Cloud189QrSession(
+    val uuid: String,
+    val encryUuid: String,
+    val qrContent: String,
+    val paramId: String,
+    val returnUrl: String,
+    val lt: String,
+    val reqId: String,
+    val clientType: String,
+    val appId: String,
+    val createdAtMs: Long,
+    internal val cookieJar: CookieJar,
+)
+
+sealed class Cloud189PollResult {
+    data object Pending : Cloud189PollResult()
+    data object Scanned : Cloud189PollResult()
+    data object Expired : Cloud189PollResult()
+    data object Cancelled : Cloud189PollResult()
+    data class Error(val message: String) : Cloud189PollResult()
+    data class Success(val session: Cloud189Session) : Cloud189PollResult()
+}
+
+data class Cloud189ChildItem(
+    val nodeId: String,
+    val name: String,
+    val uriString: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long = 0L,
+    val lastModified: Long = 0L,
+    val thumbnailUrl: String? = null,
+)
+
+internal class InMemoryCookieJar : CookieJar {
+    private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
+
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        if (cookies.isEmpty()) return
+        val host = url.host.lowercase(Locale.ROOT)
+        val bucket = store.getOrPut(host) { mutableListOf() }
+        synchronized(bucket) {
+            cookies.forEach { incoming ->
+                bucket.removeAll { it.name == incoming.name && it.domain == incoming.domain && it.path == incoming.path }
+                if (incoming.expiresAt > System.currentTimeMillis()) {
+                    bucket.add(incoming)
+                }
+            }
+        }
+    }
+
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        val now = System.currentTimeMillis()
+        val results = mutableListOf<Cookie>()
+        store.values.forEach { bucket ->
+            synchronized(bucket) {
+                bucket.removeAll { it.expiresAt <= now }
+                bucket.forEach { cookie ->
+                    if (cookie.matches(url)) {
+                        results.add(cookie)
+                    }
+                }
+            }
+        }
+        return results
+    }
+}
+
+sealed class Cloud189Node {
+    data object VirtualRoot : Cloud189Node()
+    data class Personal(val id: String) : Cloud189Node()
+    data class Family(val familyId: String, val id: String) : Cloud189Node()
+}
+
+/**
+ * 天翼云盘客户端（参考 OpenList `drivers/189_tv` / `drivers/189pc` 扫码授权与开放 API 流程）：
+ * - 登录：基于 `open.e.189.cn` OAuth2 Logbox 二维码登录（getUUID.do -> qrcodeLoginState.do -> getSessionForPC.action）
+ * - 鉴权：使用 HMAC-SHA1 (`SessionKey=...&Operate=...&RequestURI=...&Date=...`) 对 `api.cloud.189.cn` 请求签名
+ * - 空间：支持个人云 (`p:<id>`) 与家庭云 (`f:<familyId>:<id>`)，根目录自动探测家庭云
+ * - 自动续期：遇到 Session 失效时自动用 `accessToken` 刷新会话并回调持久化
+ */
+object Cloud189TvClient {
+
+    const val API_BASE = "https://api.cloud.189.cn"
+    const val WEB_BASE = "https://cloud.189.cn"
+    const val AUTH_BASE = "https://open.e.189.cn"
+    const val APP_ID_PC = "8025431004"
+    const val APP_KEY_TV = "600100885"
+    const val CLIENT_TYPE_LOGIN = "10020"
+    const val CLIENT_TYPE_PC = "TELEPC"
+    const val CLIENT_VERSION = "6.2"
+    const val CHANNEL_ID = "web_cloud.189.cn"
+    const val RETURN_URL = "https://m.cloud.189.cn/zhuanti/2020/loginErrorPc/index.html"
+    const val PERSONAL_ROOT_ID = "-11"
+    const val NODE_ROOT = "root"
+    const val USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+    private const val PAGE_SIZE = 200
+    private const val MAX_PAGES = 10
+
+    private val sessionCache = ConcurrentHashMap<String, Cloud189Session>()
+
+    @Volatile
+    var onTokenRefreshed: ((accountId: String, session: Cloud189Session) -> Unit)? = null
+
+    fun cacheSession(accountId: String, session: Cloud189Session) {
+        if (accountId.isNotBlank() && session.sessionKey.isNotBlank()) {
+            sessionCache[accountId] = session
+        }
+    }
+
+    fun clearSession(accountId: String) {
+        sessionCache.remove(accountId)
+    }
+
+    // ---------------- URI 编解码 ----------------
+
+    fun buildRootUri(accountId: String): String = "cloud189://$accountId/$NODE_ROOT"
+
+    fun buildUri(accountId: String, nodeId: String, displayName: String? = null): String {
+        val cleanNode = nodeId.trim().ifEmpty { NODE_ROOT }
+        return if (displayName.isNullOrBlank()) {
+            "cloud189://$accountId/$cleanNode"
+        } else {
+            val encoded = URLEncoder.encode(displayName, "UTF-8").replace("+", "%20")
+            "cloud189://$accountId/$cleanNode/$encoded"
+        }
+    }
+
+    fun parseUri(uriString: String): Pair<String, String>? {
+        if (!uriString.startsWith("cloud189://", ignoreCase = true)) return null
+        val rest = uriString.substring("cloud189://".length).substringBefore('?')
+        val parts = rest.split('/').filter { it.isNotBlank() }
+        val accountId = parts.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return null
+        val nodeId = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: NODE_ROOT
+        return accountId to nodeId
+    }
+
+    fun displayNameFromUri(uriString: String): String? {
+        if (!uriString.startsWith("cloud189://", ignoreCase = true)) return null
+        val rest = uriString.substring("cloud189://".length).substringBefore('?')
+        val parts = rest.split('/').filter { it.isNotBlank() }
+        val rawName = parts.getOrNull(2) ?: return null
+        return runCatching { URLDecoder.decode(rawName.replace("+", "%2B"), "UTF-8") }.getOrNull()
+    }
+
+    fun parseNode(nodeId: String): Cloud189Node {
+        val trimmed = nodeId.trim()
+        return when {
+            trimmed.isEmpty() || trimmed.equals(NODE_ROOT, ignoreCase = true) -> Cloud189Node.VirtualRoot
+            trimmed.startsWith("p:", ignoreCase = true) -> {
+                Cloud189Node.Personal(trimmed.substring(2).ifBlank { PERSONAL_ROOT_ID })
+            }
+            trimmed.startsWith("f:", ignoreCase = true) -> {
+                val segs = trimmed.substring(2).split(':', limit = 2)
+                val familyId = segs.getOrNull(0).orEmpty()
+                val id = segs.getOrNull(1).orEmpty().ifBlank { PERSONAL_ROOT_ID }
+                if (familyId.isBlank()) Cloud189Node.Personal(PERSONAL_ROOT_ID)
+                else Cloud189Node.Family(familyId, id)
+            }
+            else -> Cloud189Node.Personal(trimmed)
+        }
+    }
+
+    fun personalNodeId(id: String): String = "p:${id.ifBlank { PERSONAL_ROOT_ID }}"
+
+    fun familyNodeId(familyId: String, id: String): String =
+        "f:$familyId:${id.ifBlank { PERSONAL_ROOT_ID }}"
+
+    // ---------------- 签名工具 ----------------
+
+    fun rfc1123Date(timeMs: Long = System.currentTimeMillis()): String {
+        val sdf = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss z", Locale.US)
+        sdf.timeZone = TimeZone.getTimeZone("GMT")
+        return sdf.format(Date(timeMs))
+    }
+
+    fun hmacSha1Hex(data: String, key: String): String {
+        val mac = Mac.getInstance("HmacSHA1")
+        mac.init(SecretKeySpec(key.toByteArray(Charsets.UTF_8), "HmacSHA1"))
+        return mac.doFinal(data.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02X".format(it) }
+    }
+
+    fun md5Hex(input: String): String {
+        val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun signSessionRequest(
+        sessionKey: String,
+        sessionSecret: String,
+        method: String,
+        requestUri: String,
+        dateHeader: String,
+    ): String {
+        val canonical = "SessionKey=$sessionKey&Operate=${method.uppercase(Locale.US)}&RequestURI=$requestUri&Date=$dateHeader"
+        return hmacSha1Hex(canonical, sessionSecret)
+    }
+
+    fun normalizeDownloadUrl(raw: String): String =
+        raw.trim().replace("&amp;", "&")
+
+    private fun buildQrContent(uuid: String): String {
+        val trimmed = uuid.trim()
+        return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else {
+            "$AUTH_BASE/api/logbox/oauth2/qrcodeLogin.do?uuid=${URLEncoder.encode(trimmed, "UTF-8")}"
+        }
+    }
+
+    private fun formatLoginError(raw: String?): String {
+        val msg = raw?.trim().orEmpty()
+        if (msg.isEmpty()) return "天翼云盘接口返回异常，请稍后重试"
+        return if (
+            msg.contains("设备锁") ||
+            msg.contains("deviceId", ignoreCase = true) ||
+            msg.contains("device", ignoreCase = true) ||
+            msg.contains("二次验证") ||
+            msg.contains("50002")
+        ) {
+            "触发天翼账号设备锁验证，请先登录 e.dlife.cn 关闭设备锁后重新扫码（$msg）"
+        } else {
+            msg
+        }
+    }
+
+    private fun clientWithCookies(jar: CookieJar): OkHttpClient =
+        WebDavClient.httpClient.newBuilder()
+            .cookieJar(jar)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+
+    // ---------------- 二维码登录流程 ----------------
+
+    suspend fun requestQrCode(): Result<Cloud189QrSession> = withContext(Dispatchers.IO) {
+        runCatching {
+            val jar = InMemoryCookieJar()
+            val client = clientWithCookies(jar)
+            val nowMs = System.currentTimeMillis()
+
+            // Step 1: 访问统一登录入口获取重定向后的 lt / reqId / paramId / returnUrl
+            val entryUrl = "$WEB_BASE/api/portal/unifyLoginForPC.action" +
+                "?appId=$APP_ID_PC" +
+                "&clientType=$CLIENT_TYPE_LOGIN" +
+                "&returnURL=${URLEncoder.encode(RETURN_URL, "UTF-8")}" +
+                "&timeStamp=$nowMs"
+
+            val entryReq = Request.Builder()
+                .url(entryUrl)
+                .get()
+                .header("User-Agent", USER_AGENT)
+                .header("Referer", "$WEB_BASE/")
+                .build()
+
+            var lt = ""
+            var reqId = ""
+            var paramId = ""
+            var returnUrl = RETURN_URL
+            var resolvedAppId = APP_ID_PC
+            var resolvedClientType = CLIENT_TYPE_LOGIN
+
+            client.newCall(entryReq).execute().use { resp ->
+                val finalUrl = resp.request.url
+                lt = finalUrl.queryParameter("lt").orEmpty()
+                reqId = finalUrl.queryParameter("reqId").orEmpty()
+                paramId = finalUrl.queryParameter("paramId").orEmpty()
+                finalUrl.queryParameter("returnUrl")?.takeIf { it.isNotBlank() }?.let { returnUrl = it }
+                finalUrl.queryParameter("appId")?.takeIf { it.isNotBlank() }?.let { resolvedAppId = it }
+                finalUrl.queryParameter("clientType")?.takeIf { it.isNotBlank() }?.let { resolvedClientType = it }
+            }
+
+            // Step 2: 若缺 paramId / returnUrl，补充拉取 appConf.do
+            if (paramId.isBlank() || returnUrl.isBlank()) {
+                val confBody = FormBody.Builder()
+                    .add("version", "2.0")
+                    .add("appKey", resolvedAppId)
+                    .build()
+                val confReq = Request.Builder()
+                    .url("$AUTH_BASE/api/logbox/oauth2/appConf.do")
+                    .post(confBody)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Origin", AUTH_BASE)
+                    .header("Referer", "$AUTH_BASE/")
+                    .apply {
+                        if (lt.isNotBlank()) header("lt", lt)
+                        if (reqId.isNotBlank()) header("REQID", reqId)
+                    }
+                    .build()
+                runCatching {
+                    client.newCall(confReq).execute().use { resp ->
+                        val text = resp.body?.string().orEmpty()
+                        val data = JSONObject(text).optJSONObject("data")
+                        if (data != null) {
+                            if (paramId.isBlank()) paramId = data.optString("paramId", "")
+                            if (returnUrl.isBlank()) returnUrl = data.optString("returnUrl", RETURN_URL)
+                        }
+                    }
+                }
+            }
+
+            // Step 3: 申请登录二维码 UUID
+            val uuidBody = FormBody.Builder()
+                .add("appId", resolvedAppId)
+                .build()
+            val uuidReq = Request.Builder()
+                .url("$AUTH_BASE/api/logbox/oauth2/getUUID.do")
+                .post(uuidBody)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json;charset=UTF-8")
+                .header("Origin", AUTH_BASE)
+                .header("Referer", "$AUTH_BASE/")
+                .apply {
+                    if (lt.isNotBlank()) header("lt", lt)
+                    if (reqId.isNotBlank()) header("REQID", reqId)
+                }
+                .build()
+
+            val uuidJson = client.newCall(uuidReq).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    error("天翼云盘二维码获取失败（HTTP ${resp.code}）")
+                }
+                JSONObject(resp.body?.string().orEmpty())
+            }
+
+            val uuid = uuidJson.optString("uuid").trim()
+            val encryUuid = uuidJson.optString("encryuuid").trim()
+            if (uuid.isEmpty()) {
+                val msg = uuidJson.optString("msg").ifBlank { uuidJson.optString("message") }
+                error(formatLoginError(msg.ifBlank { "未返回登录二维码参数" }))
+            }
+
+            Cloud189QrSession(
+                uuid = uuid,
+                encryUuid = encryUuid,
+                qrContent = buildQrContent(uuid),
+                paramId = paramId,
+                returnUrl = returnUrl.ifBlank { RETURN_URL },
+                lt = lt,
+                reqId = reqId,
+                clientType = resolvedClientType,
+                appId = resolvedAppId,
+                createdAtMs = nowMs,
+                cookieJar = jar,
+            )
+        }
+    }
+
+    suspend fun pollQrLogin(qr: Cloud189QrSession): Cloud189PollResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val client = clientWithCookies(qr.cookieJar)
+            val nowMs = System.currentTimeMillis()
+            val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(nowMs))
+
+            val body = FormBody.Builder()
+                .add("appId", qr.appId)
+                .add("encryuuid", qr.encryUuid)
+                .add("date", dateStr)
+                .add("uuid", qr.uuid)
+                .add("returnUrl", qr.returnUrl)
+                .add("clientType", qr.clientType)
+                .add("timeStamp", nowMs.toString())
+                .add("cb_SaveName", "3")
+                .add("isOauth2", "false")
+                .add("state", "")
+                .add("paramId", qr.paramId)
+                .build()
+
+            val req = Request.Builder()
+                .url("$AUTH_BASE/api/logbox/oauth2/qrcodeLoginState.do")
+                .post(body)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json;charset=UTF-8")
+                .header("Origin", AUTH_BASE)
+                .header("Referer", "$AUTH_BASE/")
+                .apply {
+                    if (qr.lt.isNotBlank()) header("lt", qr.lt)
+                    if (qr.reqId.isNotBlank()) header("REQID", qr.reqId)
+                }
+                .build()
+
+            val json = client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@runCatching Cloud189PollResult.Error("状态轮询失败（HTTP ${resp.code}）")
+                }
+                JSONObject(resp.body?.string().orEmpty())
+            }
+
+            when (val status = json.optInt("status", Int.MIN_VALUE)) {
+                0 -> {
+                    val redirectUrl = json.optString("redirectUrl").trim()
+                    if (redirectUrl.isEmpty()) {
+                        return@runCatching Cloud189PollResult.Error("授权成功但未返回 redirectUrl，请重试")
+                    }
+                    val session = exchangeSessionByRedirect(client, redirectUrl)
+                        ?: return@runCatching Cloud189PollResult.Error(
+                            formatLoginError("换取天翼云盘会话失败，请检查是否开启设备锁")
+                        )
+                    Cloud189PollResult.Success(session)
+                }
+                -106 -> Cloud189PollResult.Scanned
+                -11001 -> Cloud189PollResult.Expired
+                -11002 -> Cloud189PollResult.Cancelled
+                -100, -11000, 1, 1000, Int.MIN_VALUE -> Cloud189PollResult.Pending
+                else -> {
+                    val msg = json.optString("msg").ifBlank { json.optString("message") }
+                    if (msg.contains("扫描") && msg.contains("确认")) {
+                        Cloud189PollResult.Scanned
+                    } else if (msg.contains("过期") || msg.contains("失效")) {
+                        Cloud189PollResult.Expired
+                    } else if (msg.contains("取消")) {
+                        Cloud189PollResult.Cancelled
+                    } else if (msg.contains("设备锁") || msg.contains("50002")) {
+                        Cloud189PollResult.Error(formatLoginError(msg))
+                    } else {
+                        Cloud189PollResult.Pending
+                    }
+                }
+            }
+        }.getOrElse { err ->
+            Cloud189PollResult.Error(formatLoginError(err.message))
+        }
+    }
+
+    private fun exchangeSessionByRedirect(client: OkHttpClient, redirectUrl: String): Cloud189Session? {
+        // 先跟随 redirectUrl，让 CookieJar 收集 SSON / 会话 Cookie
+        var accessTokenHint = redirectUrl.toHttpUrlOrNull()?.queryParameter("accessToken").orEmpty()
+        runCatching {
+            val followReq = Request.Builder()
+                .url(redirectUrl)
+                .get()
+                .header("User-Agent", USER_AGENT)
+                .build()
+            client.newCall(followReq).execute().use { resp ->
+                if (accessTokenHint.isBlank()) {
+                    accessTokenHint = resp.request.url.queryParameter("accessToken").orEmpty()
+                }
+            }
+        }
+
+        val sessionUrl = "$API_BASE/getSessionForPC.action" +
+            "?redirectURL=${URLEncoder.encode(redirectUrl, "UTF-8")}" +
+            "&clientType=$CLIENT_TYPE_PC" +
+            "&version=$CLIENT_VERSION" +
+            "&channelId=$CHANNEL_ID"
+
+        val sessionReq = Request.Builder()
+            .url(sessionUrl)
+            .get()
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json;charset=UTF-8")
+            .build()
+
+        client.newCall(sessionReq).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            val parsed = parseSessionPayload(raw)
+            if (parsed != null) {
+                return if (parsed.accessToken.isBlank() && accessTokenHint.isNotBlank()) {
+                    parsed.copy(accessToken = accessTokenHint)
+                } else {
+                    parsed
+                }
+            }
+        }
+
+        // 回退：若 redirectUrl 已带 accessToken，尝试使用 accessToken 直接获取 session
+        if (accessTokenHint.isNotBlank()) {
+            return refreshSessionByAccessToken(accessTokenHint)
+        }
+        return null
+    }
+
+    private fun refreshSessionByAccessToken(accessToken: String): Cloud189Session? {
+        if (accessToken.isBlank()) return null
+        val url = "$API_BASE/getSessionForPC.action" +
+            "?appId=$APP_ID_PC" +
+            "&accessToken=${URLEncoder.encode(accessToken, "UTF-8")}" +
+            "&clientType=$CLIENT_TYPE_PC" +
+            "&version=$CLIENT_VERSION" +
+            "&channelId=$CHANNEL_ID"
+        val req = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json;charset=UTF-8")
+            .build()
+        return runCatching {
+            WebDavClient.httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                parseSessionPayload(raw)?.let { parsed ->
+                    if (parsed.accessToken.isBlank()) parsed.copy(accessToken = accessToken) else parsed
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** 同时兼容 JSON 和 XML 响应格式的 getSessionForPC 返回体 */
+    fun parseSessionPayload(raw: String): Cloud189Session? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        if (text.startsWith("{")) {
+            return runCatching {
+                val obj = JSONObject(text)
+                val sk = obj.optString("sessionKey").trim()
+                val ss = obj.optString("sessionSecret").trim()
+                if (sk.isEmpty() || ss.isEmpty()) return null
+                Cloud189Session(
+                    sessionKey = sk,
+                    sessionSecret = ss,
+                    familySessionKey = obj.optString("familySessionKey").trim(),
+                    familySessionSecret = obj.optString("familySessionSecret").trim(),
+                    accessToken = obj.optString("accessToken").trim(),
+                    refreshToken = obj.optString("refreshToken").trim(),
+                    loginName = obj.optString("loginName").trim(),
+                )
+            }.getOrNull()
+        }
+        // 兼容 XML: <sessionKey>...</sessionKey>
+        fun xmlTag(tag: String): String {
+            val regex = Regex("<$tag>\\s*([^<]*?)\\s*</$tag>", RegexOption.IGNORE_CASE)
+            return regex.find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        }
+        val sk = xmlTag("sessionKey")
+        val ss = xmlTag("sessionSecret")
+        if (sk.isEmpty() || ss.isEmpty()) return null
+        return Cloud189Session(
+            sessionKey = sk,
+            sessionSecret = ss,
+            familySessionKey = xmlTag("familySessionKey"),
+            familySessionSecret = xmlTag("familySessionSecret"),
+            accessToken = xmlTag("accessToken"),
+            refreshToken = xmlTag("refreshToken"),
+            loginName = xmlTag("loginName"),
+        )
+    }
+
+    // ---------------- 会话获取与自动续期 ----------------
+
+    private fun resolveActiveSession(account: StorageAccount): Cloud189Session? {
+        sessionCache[account.id]?.let { cached ->
+            if (cached.sessionKey.isNotBlank() && cached.sessionSecret.isNotBlank()) return cached
+        }
+        if (account.cloud189SessionKey.isNotBlank() && account.cloud189SessionSecret.isNotBlank()) {
+            val restored = Cloud189Session(
+                sessionKey = account.cloud189SessionKey,
+                sessionSecret = account.cloud189SessionSecret,
+                familySessionKey = account.cloud189FamilySessionKey,
+                familySessionSecret = account.cloud189FamilySessionSecret,
+                accessToken = account.queryToken,
+                refreshToken = account.refreshToken,
+                loginName = account.deviceId,
+            )
+            sessionCache[account.id] = restored
+            return restored
+        }
+        if (account.queryToken.isNotBlank()) {
+            val refreshed = refreshSessionByAccessToken(account.queryToken)
+            if (refreshed != null) {
+                sessionCache[account.id] = refreshed
+                onTokenRefreshed?.invoke(account.id, refreshed)
+                return refreshed
+            }
+        }
+        return null
+    }
+
+    private fun tryRefreshSession(account: StorageAccount, old: Cloud189Session): Cloud189Session? {
+        val token = old.accessToken.ifBlank { account.queryToken }
+        if (token.isBlank()) return null
+        val refreshed = refreshSessionByAccessToken(token) ?: return null
+        sessionCache[account.id] = refreshed
+        onTokenRefreshed?.invoke(account.id, refreshed)
+        return refreshed
+    }
+
+    private data class SignedResponse(
+        val code: Int,
+        val body: String,
+    )
+
+    private fun isSessionInvalid(resp: SignedResponse): Boolean {
+        if (resp.code == 401 || resp.code == 403) return true
+        val lower = resp.body.lowercase(Locale.ROOT)
+        return lower.contains("invalidsessionkey") ||
+            lower.contains("sessionexpired") ||
+            lower.contains("invalid_session")
+    }
+
+    private fun executeSignedGet(
+        sessionKey: String,
+        sessionSecret: String,
+        requestPath: String,
+        queryParams: List<Pair<String, String>>,
+    ): SignedResponse {
+        val dateHeader = rfc1123Date()
+        val sig = signSessionRequest(
+            sessionKey = sessionKey,
+            sessionSecret = sessionSecret,
+            method = "GET",
+            requestUri = requestPath,
+            dateHeader = dateHeader,
+        )
+        val queryString = queryParams.joinToString("&") { (k, v) ->
+            "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+        }
+        val url = if (queryString.isEmpty()) "$API_BASE$requestPath" else "$API_BASE$requestPath?$queryString"
+        val req = Request.Builder()
+            .url(url)
+            .get()
+            .header("Accept", "application/json;charset=UTF-8")
+            .header("Sign-Type", "1")
+            .header("Date", dateHeader)
+            .header("Signature", sig)
+            .header("SessionKey", sessionKey)
+            .header("X-Request-ID", UUID.randomUUID().toString())
+            .header("User-Agent", USER_AGENT)
+            .build()
+        return WebDavClient.httpClient.newCall(req).execute().use { resp ->
+            SignedResponse(resp.code, resp.body?.string().orEmpty())
+        }
+    }
+
+    private fun callWithAutoRefresh(
+        account: StorageAccount,
+        useFamilyKey: Boolean,
+        requestPath: String,
+        queryParams: List<Pair<String, String>>,
+    ): Result<JSONObject> {
+        val session = resolveActiveSession(account)
+            ?: return Result.failure(IllegalStateException("天翼云盘会话已失效，请重新扫码登录"))
+
+        fun pickKey(s: Cloud189Session): Pair<String, String> =
+            if (useFamilyKey && s.familySessionKey.isNotBlank() && s.familySessionSecret.isNotBlank()) {
+                s.familySessionKey to s.familySessionSecret
+            } else {
+                s.sessionKey to s.sessionSecret
+            }
+
+        val (k1, s1) = pickKey(session)
+        var resp = executeSignedGet(k1, s1, requestPath, queryParams)
+        if (isSessionInvalid(resp)) {
+            val refreshed = tryRefreshSession(account, session)
+            if (refreshed != null) {
+                val (k2, s2) = pickKey(refreshed)
+                resp = executeSignedGet(k2, s2, requestPath, queryParams)
+            }
+        }
+        if (resp.code !in 200..299) {
+            val errJson = runCatching { JSONObject(resp.body) }.getOrNull()
+            val msg = errJson?.optString("res_message")
+                ?.ifBlank { errJson.optString("errorMsg") }
+                ?.ifBlank { errJson.optString("msg") }
+                .orEmpty()
+            return Result.failure(
+                IllegalStateException(
+                    if (msg.isNotBlank()) formatLoginError(msg)
+                    else "天翼云盘请求失败（HTTP ${resp.code}）"
+                )
+            )
+        }
+        return runCatching {
+            val json = JSONObject(resp.body)
+            val resCode = json.optString("res_code", "0")
+            if (resCode.isNotEmpty() && resCode != "0") {
+                val msg = json.optString("res_message")
+                    .ifBlank { json.optString("errorMsg") }
+                    .ifBlank { "错误码 $resCode" }
+                error(formatLoginError(msg))
+            }
+            json
+        }
+    }
+
+    // ---------------- 连接测试 & 目录列表 ----------------
+
+    suspend fun testConnection(account: StorageAccount): Result<Int> = withContext(Dispatchers.IO) {
+        listDirectory(account, NODE_ROOT).map { it.size }
+    }
+
+    private fun fetchFamilyList(account: StorageAccount): List<Pair<String, String>> {
+        val json = callWithAutoRefresh(
+            account = account,
+            useFamilyKey = true,
+            requestPath = "/open/family/manage/getFamilyList.action",
+            queryParams = emptyList(),
+        ).getOrNull() ?: return emptyList()
+        val arr = json.optJSONArray("familyInfoResp") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("familyId").ifBlank { obj.optLong("familyId", 0L).takeIf { it > 0 }?.toString().orEmpty() }
+                if (id.isBlank()) continue
+                val remark = obj.optString("remarkName").trim()
+                val title = if (remark.isNotBlank()) "家庭云 · $remark" else "家庭云 ($id)"
+                add(id to title)
+            }
+        }
+    }
+
+    suspend fun listDirectory(account: StorageAccount, nodeId: String): Result<List<Cloud189ChildItem>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                when (val node = parseNode(nodeId)) {
+                    Cloud189Node.VirtualRoot -> {
+                        val families = fetchFamilyList(account)
+                        if (families.isEmpty()) {
+                            listFolderPaged(account, familyId = null, folderId = PERSONAL_ROOT_ID)
+                        } else {
+                            buildList {
+                                add(
+                                    Cloud189ChildItem(
+                                        nodeId = personalNodeId(PERSONAL_ROOT_ID),
+                                        name = "个人云",
+                                        uriString = buildUri(account.id, personalNodeId(PERSONAL_ROOT_ID), "个人云"),
+                                        isDirectory = true,
+                                    )
+                                )
+                                families.forEach { (famId, title) ->
+                                    val fid = familyNodeId(famId, PERSONAL_ROOT_ID)
+                                    add(
+                                        Cloud189ChildItem(
+                                            nodeId = fid,
+                                            name = title,
+                                            uriString = buildUri(account.id, fid, title),
+                                            isDirectory = true,
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    is Cloud189Node.Personal -> listFolderPaged(account, familyId = null, folderId = node.id)
+                    is Cloud189Node.Family -> listFolderPaged(account, familyId = node.familyId, folderId = node.id)
+                }
+            }
+        }
+
+    private fun listFolderPaged(
+        account: StorageAccount,
+        familyId: String?,
+        folderId: String,
+    ): List<Cloud189ChildItem> {
+        val isFamily = !familyId.isNullOrBlank()
+        val path = if (isFamily) "/open/family/file/listFiles.action" else "/open/file/listFiles.action"
+        val items = mutableListOf<Cloud189ChildItem>()
+        var pageNum = 1
+        while (pageNum <= MAX_PAGES) {
+            val params = buildList {
+                if (isFamily) add("familyId" to familyId!!)
+                add("folderId" to folderId)
+                add("mediaType" to "0")
+                add("orderBy" to "filename")
+                add("descending" to "false")
+                add("pageNum" to pageNum.toString())
+                add("pageSize" to PAGE_SIZE.toString())
+            }
+            val json = callWithAutoRefresh(account, useFamilyKey = isFamily, requestPath = path, queryParams = params)
+                .getOrThrow()
+
+            val container = json.optJSONObject("fileListAO") ?: json
+            val folders = container.optJSONArray("folderList")
+            val files = container.optJSONArray("fileList")
+
+            var pageAdded = 0
+            if (folders != null) {
+                for (i in 0 until folders.length()) {
+                    val f = folders.optJSONObject(i) ?: continue
+                    val id = f.optString("id").ifBlank { f.optLong("id", 0L).takeIf { it != 0L }?.toString().orEmpty() }
+                    val name = f.optString("name").trim()
+                    if (id.isEmpty() || name.isEmpty()) continue
+                    val node = if (isFamily) familyNodeId(familyId!!, id) else personalNodeId(id)
+                    items.add(
+                        Cloud189ChildItem(
+                            nodeId = node,
+                            name = name,
+                            uriString = buildUri(account.id, node, name),
+                            isDirectory = true,
+                            lastModified = parseTimeMs(f.optString("lastOpTime").ifBlank { f.optString("createDate") }),
+                        )
+                    )
+                    pageAdded++
+                }
+            }
+            if (files != null) {
+                for (i in 0 until files.length()) {
+                    val f = files.optJSONObject(i) ?: continue
+                    val id = f.optString("id").ifBlank { f.optString("fileId") }
+                        .ifBlank { f.optLong("id", 0L).takeIf { it != 0L }?.toString().orEmpty() }
+                    val name = f.optString("name").ifBlank { f.optString("fileName") }.trim()
+                    if (id.isEmpty() || name.isEmpty()) continue
+                    val size = f.optLong("size", f.optLong("fileSize", 0L))
+                    val iconObj = f.optJSONObject("icon")
+                    val thumb = iconObj?.optString("largeUrl")?.takeIf { it.startsWith("http", true) }
+                        ?: iconObj?.optString("smallUrl")?.takeIf { it.startsWith("http", true) }
+                    val node = if (isFamily) familyNodeId(familyId!!, id) else personalNodeId(id)
+                    items.add(
+                        Cloud189ChildItem(
+                            nodeId = node,
+                            name = name,
+                            uriString = buildUri(account.id, node, name),
+                            isDirectory = false,
+                            sizeBytes = size,
+                            lastModified = parseTimeMs(f.optString("lastOpTime").ifBlank { f.optString("createDate") }),
+                            thumbnailUrl = thumb?.replace("&amp;", "&"),
+                        )
+                    )
+                    pageAdded++
+                }
+            }
+
+            val totalCount = container.optInt("count", 0)
+            if (pageAdded == 0 || pageAdded < PAGE_SIZE || (totalCount > 0 && items.size >= totalCount)) {
+                break
+            }
+            pageNum++
+        }
+        return items
+    }
+
+    // ---------------- 直链解析 ----------------
+
+    fun resolveStreamBlocking(account: StorageAccount, nodeId: String): ResolvedStream? {
+        val (path, params, isFamily) = when (val node = parseNode(nodeId)) {
+            is Cloud189Node.Personal -> Triple(
+                "/open/file/getFileDownloadUrl.action",
+                listOf("fileId" to node.id),
+                false,
+            )
+            is Cloud189Node.Family -> Triple(
+                "/open/family/file/getFileDownloadUrl.action",
+                listOf("fileId" to node.id, "familyId" to node.familyId),
+                true,
+            )
+            Cloud189Node.VirtualRoot -> return null
+        }
+
+        val json = callWithAutoRefresh(
+            account = account,
+            useFamilyKey = isFamily,
+            requestPath = path,
+            queryParams = params,
+        ).getOrNull() ?: return null
+
+        val rawUrl = json.optString("fileDownloadUrl").ifBlank { json.optString("downloadUrl") }
+        val cleanUrl = normalizeDownloadUrl(rawUrl)
+        if (!cleanUrl.startsWith("http://", true) && !cleanUrl.startsWith("https://", true)) {
+            return null
+        }
+        return ResolvedStream(
+            url = cleanUrl,
+            headers = mapOf(
+                "User-Agent" to USER_AGENT,
+            ),
+            streamLabel = "天翼原画直链",
+        )
+    }
+
+    private fun parseTimeMs(raw: String?): Long {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return 0L
+        val patterns = listOf(
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+        )
+        for (p in patterns) {
+            val parsed = runCatching {
+                SimpleDateFormat(p, Locale.US).parse(s)?.time
+            }.getOrNull()
+            if (parsed != null && parsed > 0L) return parsed
+        }
+        return 0L
+    }
+}

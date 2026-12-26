@@ -37,6 +37,7 @@ enum class StorageProtocol(val label: String, val shortLabel: String) {
     WEBDAV("WebDAV 协议", "WebDAV"),
     ALIST("Alist / OpenList", "Alist"),
     QUARK_TV("夸克TV扫码", "夸克TV"),
+    CLOUD_189_TV("天翼云盘扫码", "天翼TV"),
 }
 
 @Immutable
@@ -53,6 +54,10 @@ data class StorageAccount(
     val refreshToken: String = "",
     val queryToken: String = "",
     val quarkLinkMethod: String = "download",
+    val cloud189SessionKey: String = "",
+    val cloud189SessionSecret: String = "",
+    val cloud189FamilySessionKey: String = "",
+    val cloud189FamilySessionSecret: String = "",
 ) {
     /** 组合服务地址与初始路径（无重复斜杠） */
     val normalizedServerUrl: String
@@ -74,8 +79,12 @@ data class StorageAccount(
     val isQuarkTv: Boolean
         get() = protocol == StorageProtocol.QUARK_TV
 
+    val isCloud189Tv: Boolean
+        get() = protocol == StorageProtocol.CLOUD_189_TV
+
     val rootUriString: String
         get() = when {
+            isCloud189Tv -> "cloud189://$id/${Cloud189TvClient.NODE_ROOT}"
             isQuarkTv -> "quark://$id/0"
             isAlistScheme -> "alist://$id$normalizedInitialPath"
             else -> {
@@ -94,12 +103,15 @@ data class SavedSource(
     val accountId: String? = null,
 ) {
     val uri: Uri get() = Uri.parse(uriString)
+    val isCloud189: Boolean
+        get() = uriString.startsWith("cloud189://", ignoreCase = true)
     val isQuark: Boolean
         get() = uriString.startsWith("quark://", ignoreCase = true)
     val isAlist: Boolean
         get() = uriString.startsWith("alist://", ignoreCase = true)
     val isWebDav: Boolean
-        get() = isQuark ||
+        get() = isCloud189 ||
+            isQuark ||
             isAlist ||
             uriString.startsWith("http://", ignoreCase = true) ||
             uriString.startsWith("https://", ignoreCase = true)
