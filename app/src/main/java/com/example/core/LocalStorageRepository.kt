@@ -1361,6 +1361,306 @@ class LocalStorageRepository(private val context: Context) {
         val includesCredentials: Boolean,
     )
 
+    data class CloudLoginsImportResult(
+        val accountsAdded: Int,
+        val accountsOverwritten: Int,
+        val accountsSkipped: Int,
+        val sourcesAdded: Int,
+    )
+
+    data class CloudLoginConflict(
+        val existing: StorageAccount,
+        val incoming: StorageAccount,
+    )
+
+    data class CloudLoginsPreview(
+        val rawJson: String,
+        val newAccounts: List<StorageAccount>,
+        val conflicts: List<CloudLoginConflict>,
+    )
+
+    private fun serializeCloudAccount(acc: StorageAccount, includeCredentials: Boolean): JSONObject {
+        val isQuark = acc.protocol == StorageProtocol.QUARK_TV
+        val isCloud189 = acc.protocol == StorageProtocol.CLOUD_189_TV
+        val exportAccountCreds = includeCredentials || isQuark || isCloud189
+        val obj = JSONObject()
+            .put("id", acc.id)
+            .put("name", acc.name)
+            .put("serverUrl", acc.serverUrl)
+            .put("initialPath", acc.initialPath)
+            .put("username", if (exportAccountCreds) acc.username else "")
+            .put("protocol", acc.protocol.name)
+            .put("addedAt", acc.addedAt)
+            .put("deviceId", if (exportAccountCreds) acc.deviceId else "")
+            .put("quarkLinkMethod", acc.quarkLinkMethod)
+        if (isCloud189) {
+            obj.put("refreshToken", acc.refreshToken)
+            obj.put("queryToken", acc.queryToken)
+            obj.put("cloud189SessionKey", acc.cloud189SessionKey)
+            obj.put("cloud189SessionSecret", acc.cloud189SessionSecret)
+            obj.put("cloud189FamilySessionKey", acc.cloud189FamilySessionKey)
+            obj.put("cloud189FamilySessionSecret", acc.cloud189FamilySessionSecret)
+        } else if (isQuark) {
+            obj.put("refreshToken", acc.refreshToken)
+            obj.put("queryToken", acc.queryToken)
+        } else if (includeCredentials) {
+            obj.put("password", acc.password)
+            obj.put("refreshToken", acc.refreshToken)
+            obj.put("queryToken", acc.queryToken)
+        }
+        return obj
+    }
+
+    fun countQrLoggedInCloudAccounts(): Int =
+        loadStorageAccounts().count(::isQrLoggedInCloudAccount)
+
+    fun exportCloudLoginsJson(): String {
+        val cloudAccounts = loadStorageAccounts().filter(::isQrLoggedInCloudAccount)
+        if (cloudAccounts.isEmpty()) {
+            error("暂无可导出的已扫码登录网盘账号")
+        }
+        val exportedIds = cloudAccounts.mapTo(mutableSetOf()) { it.id }
+        val accountsArr = JSONArray()
+        cloudAccounts.forEach { acc ->
+            accountsArr.put(serializeCloudAccount(acc, includeCredentials = true))
+        }
+        val sourcesArr = JSONArray()
+        loadSavedSources().forEach { src ->
+            if (src.accountId in exportedIds) {
+                sourcesArr.put(
+                    JSONObject()
+                        .put("uri", src.uriString)
+                        .put("name", src.displayName)
+                        .put("isSafTree", src.isSafTree)
+                        .put("addedAt", src.addedAt)
+                        .put("accountId", src.accountId ?: "")
+                )
+            }
+        }
+        return JSONObject()
+            .put("app", "localtv")
+            .put("type", "cloud_logins")
+            .put("schemaVersion", 1)
+            .put("exportedAt", System.currentTimeMillis())
+            .put("includeCredentials", true)
+            .put("storageAccounts", accountsArr)
+            .put("savedSources", sourcesArr)
+            .toString(2)
+    }
+
+    private fun parseIncomingCloudAccounts(root: JSONObject): List<StorageAccount> {
+        val appTag = root.optString("app")
+        if (appTag.isNotEmpty() && appTag != "localtv") {
+            error("文件不是本地影院导出的网盘登录备份")
+        }
+        val accountsArr = root.optJSONArray("storageAccounts")
+            ?: error("文件中不包含网盘账号信息")
+
+        return buildList {
+            for (i in 0 until accountsArr.length()) {
+                val obj = accountsArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val serverUrl = obj.optString("serverUrl").takeIf { it.isNotBlank() } ?: continue
+                val proto = StorageProtocol.entries.firstOrNull { it.name == obj.optString("protocol") }
+                    ?: continue
+                if (proto != StorageProtocol.QUARK_TV && proto != StorageProtocol.CLOUD_189_TV) continue
+
+                val candidate = StorageAccount(
+                    id = id,
+                    name = obj.optString("name").ifBlank {
+                        if (proto == StorageProtocol.CLOUD_189_TV) "天翼云盘" else "夸克网盘"
+                    },
+                    serverUrl = serverUrl,
+                    initialPath = obj.optString("initialPath", ""),
+                    username = obj.optString("username", ""),
+                    password = "",
+                    protocol = proto,
+                    addedAt = obj.optLong("addedAt", System.currentTimeMillis()),
+                    deviceId = obj.optString("deviceId", ""),
+                    refreshToken = obj.optString("refreshToken", ""),
+                    queryToken = obj.optString("queryToken", ""),
+                    quarkLinkMethod = obj.optString("quarkLinkMethod", "download").ifBlank { "download" },
+                    cloud189SessionKey = obj.optString("cloud189SessionKey", ""),
+                    cloud189SessionSecret = obj.optString("cloud189SessionSecret", ""),
+                    cloud189FamilySessionKey = obj.optString("cloud189FamilySessionKey", ""),
+                    cloud189FamilySessionSecret = obj.optString("cloud189FamilySessionSecret", ""),
+                )
+                if (isQrLoggedInCloudAccount(candidate)) {
+                    add(candidate)
+                }
+            }
+        }
+    }
+
+    /** 预检网盘登录导入文件，区分新增账号与同 ID/同账号冲突 */
+    fun previewCloudLoginsImport(rawJson: String): Result<CloudLoginsPreview> = runCatching {
+        val root = JSONObject(rawJson)
+        val candidates = parseIncomingCloudAccounts(root)
+        val existingAccounts = loadStorageAccounts()
+        val newAccounts = mutableListOf<StorageAccount>()
+        val conflicts = mutableListOf<CloudLoginConflict>()
+        candidates.forEach { candidate ->
+            val match = existingAccounts.firstOrNull { hasMatchingCloudIdentity(it, candidate) }
+            if (match != null) {
+                conflicts.add(CloudLoginConflict(existing = match, incoming = candidate))
+            } else {
+                newAccounts.add(candidate)
+            }
+        }
+        CloudLoginsPreview(
+            rawJson = rawJson,
+            newAccounts = newAccounts,
+            conflicts = conflicts,
+        )
+    }
+
+    /**
+     * 导入已扫码登录的夸克/天翼网盘账号（及其对应片源）：
+     * - 默认追加模式（overwriteExisting = false）：跳过同 ID/同账号，绝不删除或覆盖现有网盘
+     * - 确认覆盖模式（overwriteExisting = true）：追加新网盘，并仅更新冲突账号的登录凭据（保留原有 ID 与其余账号）
+     */
+    fun importCloudLoginsJson(
+        rawJson: String,
+        overwriteExisting: Boolean = false,
+    ): Result<CloudLoginsImportResult> = runCatching {
+        val root = JSONObject(rawJson)
+        val candidates = parseIncomingCloudAccounts(root)
+
+        val existingAccounts = loadStorageAccounts().toMutableList()
+        val addedAccounts = mutableListOf<StorageAccount>()
+        val eligibleSourceAccountIds = mutableSetOf<String>()
+        var accountsOverwritten = 0
+        var accountsSkipped = 0
+        var accountsChanged = false
+
+        candidates.forEach { candidate ->
+            val matchIndex = existingAccounts.indexOfFirst { hasMatchingCloudIdentity(it, candidate) }
+            if (matchIndex >= 0) {
+                if (!overwriteExisting) {
+                    accountsSkipped++
+                    return@forEach
+                }
+                val existing = existingAccounts[matchIndex]
+                val overwritten = existing.copy(
+                    name = candidate.name.ifBlank { existing.name },
+                    serverUrl = candidate.serverUrl,
+                    initialPath = candidate.initialPath.ifBlank { existing.initialPath },
+                    username = candidate.username.ifBlank { existing.username },
+                    deviceId = candidate.deviceId.ifBlank { existing.deviceId },
+                    refreshToken = candidate.refreshToken.ifBlank { existing.refreshToken },
+                    queryToken = candidate.queryToken.ifBlank { existing.queryToken },
+                    quarkLinkMethod = candidate.quarkLinkMethod.ifBlank { existing.quarkLinkMethod },
+                    cloud189SessionKey = candidate.cloud189SessionKey.ifBlank { existing.cloud189SessionKey },
+                    cloud189SessionSecret = candidate.cloud189SessionSecret.ifBlank { existing.cloud189SessionSecret },
+                    cloud189FamilySessionKey = candidate.cloud189FamilySessionKey.ifBlank { existing.cloud189FamilySessionKey },
+                    cloud189FamilySessionSecret = candidate.cloud189FamilySessionSecret.ifBlank { existing.cloud189FamilySessionSecret },
+                )
+                existingAccounts[matchIndex] = overwritten
+                if (overwritten.id == candidate.id) {
+                    eligibleSourceAccountIds.add(candidate.id)
+                }
+                if (overwritten.protocol == StorageProtocol.CLOUD_189_TV) {
+                    Cloud189TvClient.clearSession(overwritten.id)
+                } else {
+                    QuarkTvClient.clearToken(overwritten.id)
+                }
+                accountsOverwritten++
+                accountsChanged = true
+                return@forEach
+            }
+
+            existingAccounts.add(candidate)
+            addedAccounts.add(candidate)
+            eligibleSourceAccountIds.add(candidate.id)
+            if (candidate.protocol == StorageProtocol.CLOUD_189_TV) {
+                Cloud189TvClient.clearSession(candidate.id)
+            } else {
+                QuarkTvClient.clearToken(candidate.id)
+            }
+            accountsChanged = true
+        }
+
+        if (accountsChanged) {
+            persistStorageAccounts(existingAccounts)
+        }
+
+        val existingSources = loadSavedSources().toMutableList()
+        val seenUris = existingSources.mapTo(mutableSetOf()) { it.uriString }
+        var sourcesAdded = 0
+
+        root.optJSONArray("savedSources")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val accountId = obj.optString("accountId").takeIf { it.isNotBlank() } ?: continue
+                if (accountId !in eligibleSourceAccountIds) continue
+                val uriStr = obj.optString("uri").takeIf { it.isNotBlank() } ?: continue
+                if (!seenUris.add(uriStr)) continue
+                existingSources.add(
+                    SavedSource(
+                        uriString = uriStr,
+                        displayName = obj.optString("name", "网盘目录"),
+                        isSafTree = obj.optBoolean("isSafTree", false),
+                        addedAt = obj.optLong("addedAt", System.currentTimeMillis()),
+                        accountId = accountId,
+                    )
+                )
+                sourcesAdded++
+            }
+        }
+
+        addedAccounts.forEach { acc ->
+            if (seenUris.add(acc.rootUriString)) {
+                existingSources.add(
+                    SavedSource(
+                        uriString = acc.rootUriString,
+                        displayName = acc.name,
+                        isSafTree = false,
+                        addedAt = acc.addedAt,
+                        accountId = acc.id,
+                    )
+                )
+                sourcesAdded++
+            }
+        }
+
+        if (sourcesAdded > 0) {
+            persistSources(existingSources)
+        }
+
+        CloudLoginsImportResult(
+            accountsAdded = addedAccounts.size,
+            accountsOverwritten = accountsOverwritten,
+            accountsSkipped = accountsSkipped,
+            sourcesAdded = sourcesAdded,
+        )
+    }
+
+    companion object {
+        internal fun isQrLoggedInCloudAccount(account: StorageAccount): Boolean = when (account.protocol) {
+            StorageProtocol.QUARK_TV ->
+                account.refreshToken.isNotBlank() || account.queryToken.isNotBlank()
+            StorageProtocol.CLOUD_189_TV ->
+                (account.cloud189SessionKey.isNotBlank() && account.cloud189SessionSecret.isNotBlank()) ||
+                    account.queryToken.isNotBlank() ||
+                    account.refreshToken.isNotBlank()
+            else -> false
+        }
+
+        internal fun hasMatchingCloudIdentity(existing: StorageAccount, incoming: StorageAccount): Boolean {
+            if (existing.id == incoming.id) return true
+            if (existing.protocol != incoming.protocol) return false
+            return when (incoming.protocol) {
+                StorageProtocol.QUARK_TV ->
+                    (incoming.refreshToken.isNotBlank() && existing.refreshToken == incoming.refreshToken) ||
+                        (incoming.queryToken.isNotBlank() && existing.queryToken == incoming.queryToken)
+                StorageProtocol.CLOUD_189_TV ->
+                    (incoming.deviceId.isNotBlank() && existing.deviceId.equals(incoming.deviceId, ignoreCase = true)) ||
+                        (incoming.cloud189SessionKey.isNotBlank() && existing.cloud189SessionKey == incoming.cloud189SessionKey)
+                else -> false
+            }
+        }
+    }
+
     fun exportBackupJson(includeCredentials: Boolean): String {
         val settings = loadSettings()
         val settingsObj = JSONObject()
@@ -1378,37 +1678,7 @@ class LocalStorageRepository(private val context: Context) {
 
         val accountsArr = JSONArray()
         loadStorageAccounts().forEach { acc ->
-            val isQuark = acc.protocol == StorageProtocol.QUARK_TV
-            val isCloud189 = acc.protocol == StorageProtocol.CLOUD_189_TV
-            val exportAccountCreds = includeCredentials || isQuark || isCloud189
-            val obj = JSONObject()
-                .put("id", acc.id)
-                .put("name", acc.name)
-                .put("serverUrl", acc.serverUrl)
-                .put("initialPath", acc.initialPath)
-                .put("username", if (exportAccountCreds) acc.username else "")
-                .put("protocol", acc.protocol.name)
-                .put("addedAt", acc.addedAt)
-                .put("deviceId", if (exportAccountCreds) acc.deviceId else "")
-                .put("quarkLinkMethod", acc.quarkLinkMethod)
-            if (isCloud189) {
-                // 天翼云盘登录信息始终随备份导出，确保导入后无需重新扫码登录
-                obj.put("refreshToken", acc.refreshToken)
-                obj.put("queryToken", acc.queryToken)
-                obj.put("cloud189SessionKey", acc.cloud189SessionKey)
-                obj.put("cloud189SessionSecret", acc.cloud189SessionSecret)
-                obj.put("cloud189FamilySessionKey", acc.cloud189FamilySessionKey)
-                obj.put("cloud189FamilySessionSecret", acc.cloud189FamilySessionSecret)
-            } else if (isQuark) {
-                // 夸克网盘登录信息始终随备份导出，确保导入后无需重新扫码登录
-                obj.put("refreshToken", acc.refreshToken)
-                obj.put("queryToken", acc.queryToken)
-            } else if (includeCredentials) {
-                obj.put("password", acc.password)
-                obj.put("refreshToken", acc.refreshToken)
-                obj.put("queryToken", acc.queryToken)
-            }
-            accountsArr.put(obj)
+            accountsArr.put(serializeCloudAccount(acc, includeCredentials))
         }
 
         val sourcesArr = JSONArray()
@@ -1471,6 +1741,15 @@ class LocalStorageRepository(private val context: Context) {
         }
         if (!hasKnownSection) {
             error("备份文件格式无效")
+        }
+        if (root.optString("type") == "cloud_logins") {
+            val res = importCloudLoginsJson(rawJson).getOrThrow()
+            return@runCatching BackupImportResult(
+                accountsImported = res.accountsAdded,
+                sourcesImported = res.sourcesAdded,
+                progressImported = 0,
+                includesCredentials = true,
+            )
         }
 
         val includesCreds = root.optBoolean("includeCredentials", false)

@@ -81,6 +81,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // 零权限导出已扫码登录网盘 JSON
+                val exportCloudLoginsLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/json"),
+                ) { uri: Uri? ->
+                    if (uri != null) {
+                        viewModel.exportCloudLoginsToUri(uri)
+                    }
+                }
+
+                // 零权限导入网盘登录 JSON（仅追加，不覆盖现有网盘）
+                val importCloudLoginsLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument(),
+                ) { uri: Uri? ->
+                    if (uri != null) {
+                        viewModel.importCloudLoginsFromUri(uri)
+                    }
+                }
+
                 val session = state.activePlayerSession
                 if (session != null) {
                     PlayerScreen(
@@ -160,6 +178,26 @@ class MainActivity : ComponentActivity() {
                                 viewModel.showToast("当前电视未内置文件选择器，无法浏览导入备份")
                             }
                         },
+                        onExportCloudLogins = {
+                            if (viewModel.countQrLoggedInCloudAccounts() <= 0) {
+                                viewModel.showToast("暂无可导出的已扫码登录网盘账号")
+                            } else {
+                                runCatching {
+                                    exportCloudLoginsLauncher.launch(viewModel.buildCloudLoginsFileName())
+                                }.onFailure {
+                                    viewModel.exportCloudLoginsToAppStorage()
+                                }
+                            }
+                        },
+                        onImportCloudLogins = {
+                            runCatching {
+                                importCloudLoginsLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            }.onFailure {
+                                viewModel.showToast("当前电视未内置文件选择器，无法浏览导入网盘登录信息")
+                            }
+                        },
+                        onConfirmCloudLoginsImport = viewModel::confirmPendingCloudLoginsImport,
+                        onDismissCloudLoginsImport = viewModel::dismissPendingCloudLoginsImport,
                         onConsumeToast = viewModel::consumeToast,
                     )
 

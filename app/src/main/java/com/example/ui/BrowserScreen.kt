@@ -90,6 +90,7 @@ import com.example.ui.components.FolderGridCard
 import com.example.ui.components.FolderThumbnailCard
 import com.example.ui.components.KeyframeStripDialog
 import com.example.ui.components.LocalIcons
+import com.example.ui.components.CloudLoginOverwriteDialog
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.StorageManagerDialog
 import com.example.ui.components.ThumbBadge
@@ -153,6 +154,10 @@ fun BrowserScreen(
     onClearCache: () -> Unit,
     onExportSettings: (includeCredentials: Boolean) -> Unit,
     onImportSettings: () -> Unit,
+    onExportCloudLogins: () -> Unit = {},
+    onImportCloudLogins: () -> Unit = {},
+    onConfirmCloudLoginsImport: (overwriteExisting: Boolean) -> Unit = {},
+    onDismissCloudLoginsImport: () -> Unit = {},
     onConsumeToast: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -529,6 +534,8 @@ fun BrowserScreen(
             onClearCache = onClearCache,
             onExportSettings = onExportSettings,
             onImportSettings = onImportSettings,
+            onExportCloudLogins = onExportCloudLogins,
+            onImportCloudLogins = onImportCloudLogins,
             onDismiss = { onSetShowSettings(false) },
         )
     }
@@ -622,6 +629,17 @@ fun BrowserScreen(
                 storageOpenCloud189QrImmediately = false
                 onOpenStorageAccount(acc)
             },
+            onExportCloudLogins = onExportCloudLogins,
+            onImportCloudLogins = onImportCloudLogins,
+        )
+    }
+
+    state.pendingCloudLoginsImport?.let { preview ->
+        CloudLoginOverwriteDialog(
+            preview = preview,
+            onAppendSkipConflicts = { onConfirmCloudLoginsImport(false) },
+            onOverwriteConflicts = { onConfirmCloudLoginsImport(true) },
+            onDismiss = onDismissCloudLoginsImport,
         )
     }
 }

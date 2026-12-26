@@ -62,6 +62,7 @@ data class BrowserUiState(
     val contextDialogTarget: ContextDialogTarget? = null,
     val showSortDialog: Boolean = false,
     val showSettings: Boolean = false,
+    val pendingCloudLoginsImport: LocalStorageRepository.CloudLoginsPreview? = null,
     val statusToast: String? = null,
     val hasAppStorageVideos: Boolean = false,
 ) {
@@ -818,6 +819,134 @@ class LocalTvViewModel(application: Application) : AndroidViewModel(application)
                 )
             }.onFailure { err ->
                 showToast("导入设置失败：${err.message ?: "文件格式错误"}")
+            }
+        }
+    }
+
+    fun buildCloudLoginsFileName(): String {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+        return "localtv-cloud-logins-$stamp.json"
+    }
+
+    fun countQrLoggedInCloudAccounts(): Int = repository.countQrLoggedInCloudAccounts()
+
+    fun exportCloudLoginsToUri(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = repository.exportCloudLoginsJson()
+                    val count = repository.countQrLoggedInCloudAccounts()
+                    val out = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+                        ?: error("无法写入目标文件")
+                    out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    count
+                }
+            }
+            result.onSuccess { count ->
+                showToast("已导出 $count 个已登录网盘（切设备导入免扫码）")
+            }.onFailure { err ->
+                showToast("导出网盘登录失败：${err.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun exportCloudLoginsToAppStorage() {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val app = getApplication<Application>()
+                    val dir = File(app.getExternalFilesDir(null) ?: app.filesDir, "backups")
+                    if (!dir.exists()) dir.mkdirs()
+                    val file = File(dir, buildCloudLoginsFileName())
+                    file.writeText(repository.exportCloudLoginsJson(), Charsets.UTF_8)
+                    file.absolutePath
+                }
+            }
+            result.onSuccess { path ->
+                showToast("系统无文件选择器，已导出至：$path")
+            }.onFailure { err ->
+                showToast("导出网盘登录失败：${err.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun importCloudLoginsFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val maxBytes = 5 * 1024 * 1024
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = getApplication<Application>().contentResolver.openInputStream(uri)
+                        ?: error("无法读取备份文件")
+                    val bytes = stream.use { input ->
+                        val buffer = ByteArray(8192)
+                        val out = java.io.ByteArrayOutputStream()
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            total += read
+                            if (total > maxBytes) error("备份文件过大（超过 5 MB）")
+                            out.write(buffer, 0, read)
+                        }
+                        out.toByteArray()
+                    }
+                    repository.previewCloudLoginsImport(bytes.toString(Charsets.UTF_8)).getOrThrow()
+                }
+            }
+            result.onSuccess { preview ->
+                when {
+                    preview.conflicts.isNotEmpty() -> {
+                        _uiState.update { it.copy(pendingCloudLoginsImport = preview) }
+                    }
+                    preview.newAccounts.isEmpty() -> {
+                        showToast("文件中未找到可导入的夸克或天翼网盘登录信息")
+                    }
+                    else -> {
+                        executeCloudLoginsImport(preview.rawJson, overwriteExisting = false)
+                    }
+                }
+            }.onFailure { err ->
+                showToast("导入网盘登录失败：${err.message ?: "文件格式错误"}")
+            }
+        }
+    }
+
+    fun confirmPendingCloudLoginsImport(overwriteExisting: Boolean) {
+        val pending = _uiState.value.pendingCloudLoginsImport ?: return
+        _uiState.update { it.copy(pendingCloudLoginsImport = null) }
+        executeCloudLoginsImport(pending.rawJson, overwriteExisting = overwriteExisting)
+    }
+
+    fun dismissPendingCloudLoginsImport() {
+        _uiState.update { it.copy(pendingCloudLoginsImport = null) }
+    }
+
+    private fun executeCloudLoginsImport(rawJson: String, overwriteExisting: Boolean) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repository.importCloudLoginsJson(rawJson, overwriteExisting = overwriteExisting)
+            }
+            result.onSuccess { info ->
+                refreshHome()
+                val msg = buildString {
+                    when {
+                        info.accountsAdded > 0 && info.accountsOverwritten > 0 ->
+                            append("已导入 ${info.accountsAdded} 个新网盘，并覆盖 ${info.accountsOverwritten} 个重复账号")
+                        info.accountsAdded > 0 && info.accountsSkipped > 0 ->
+                            append("已追加导入 ${info.accountsAdded} 个新网盘（跳过 ${info.accountsSkipped} 个已存在）")
+                        info.accountsOverwritten > 0 ->
+                            append("已覆盖更新 ${info.accountsOverwritten} 个重复网盘登录信息")
+                        info.accountsAdded > 0 ->
+                            append("已追加导入 ${info.accountsAdded} 个网盘、${info.sourcesAdded} 个目录")
+                        info.accountsSkipped > 0 ->
+                            append("已保留现有配置：跳过 ${info.accountsSkipped} 个重复账号")
+                        else ->
+                            append("文件中未找到可导入的夸克或天翼网盘登录信息")
+                    }
+                }
+                showToast(msg)
+            }.onFailure { err ->
+                showToast("导入网盘登录失败：${err.message ?: "文件格式错误"}")
             }
         }
     }

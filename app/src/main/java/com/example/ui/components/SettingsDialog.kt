@@ -65,6 +65,8 @@ fun SettingsDialog(
     onClearCache: () -> Unit,
     onExportSettings: (includeCredentials: Boolean) -> Unit,
     onImportSettings: () -> Unit,
+    onExportCloudLogins: () -> Unit = {},
+    onImportCloudLogins: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var exportIncludeCredentials by remember { mutableStateOf(true) }
@@ -315,6 +317,36 @@ fun SettingsDialog(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("import_settings_button"),
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "单独导入导出已扫码登录的夸克与天翼网盘（切换设备免重登）；默认追加导入，遇到同 ID 或同一账号时会弹出确认是否覆盖。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingsActionButton(
+                        icon = LocalIcons.Download,
+                        label = "导出已登录网盘",
+                        primary = false,
+                        onClick = onExportCloudLogins,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("export_cloud_logins_button"),
+                    )
+                    SettingsActionButton(
+                        icon = LocalIcons.Upload,
+                        label = "导入网盘登录",
+                        primary = false,
+                        onClick = onImportCloudLogins,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("import_cloud_logins_button"),
                     )
                 }
 

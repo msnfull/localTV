@@ -81,6 +81,8 @@ fun StorageManagerDialog(
     openQuarkQrImmediately: Boolean = false,
     openCloud189QrImmediately: Boolean = false,
     onOpenAccountAfterLogin: ((StorageAccount) -> Unit)? = null,
+    onExportCloudLogins: (() -> Unit)? = null,
+    onImportCloudLogins: (() -> Unit)? = null,
 ) {
     var editingAccount by remember(initialEditingAccount) { mutableStateOf(initialEditingAccount) }
     var showCreateDialog by remember(openAddImmediately) { mutableStateOf(openAddImmediately) }
@@ -205,6 +207,33 @@ fun StorageManagerDialog(
                         onClick = onDismiss,
                         modifier = Modifier.testTag("storage_close_button"),
                     )
+                }
+
+                if (onExportCloudLogins != null && onImportCloudLogins != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "换机迁移（默认追加，重复账号弹窗确认是否覆盖）：",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        StorageTopAction(
+                            icon = LocalIcons.Download,
+                            label = "导出已登录网盘",
+                            onClick = onExportCloudLogins,
+                            modifier = Modifier.testTag("storage_export_cloud_logins_button"),
+                        )
+                        StorageTopAction(
+                            icon = LocalIcons.Upload,
+                            label = "导入网盘登录",
+                            onClick = onImportCloudLogins,
+                            modifier = Modifier.testTag("storage_import_cloud_logins_button"),
+                        )
+                    }
                 }
 
                 if (deleteMode) {
