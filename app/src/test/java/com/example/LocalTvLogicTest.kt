@@ -585,5 +585,24 @@ class LocalTvLogicTest {
         assertTrue(Cloud189TvClient.isSignatureOrDateError(200, """{"res_code":"InvalidSignature","res_message":"date/signature is null"}"""))
         assertTrue(Cloud189TvClient.isSignatureOrDateError(404, "not found"))
         assertFalse(Cloud189TvClient.isSignatureOrDateError(400, """{"errorCode":"FileNotFound","errorMsg":"folder does not exist"}"""))
+
+        assertEquals(
+            "https://img.cloud.189.cn/600?a=1&b=2",
+            Cloud189TvClient.extractBestThumbnailUrl(
+                "https://img.cloud.189.cn/600?a=1&amp;b=2",
+                "https://img.cloud.189.cn/320",
+                "https://img.cloud.189.cn/160",
+                "https://img.cloud.189.cn/80",
+            ),
+        )
+        assertEquals(
+            "https://img.cloud.189.cn/320",
+            Cloud189TvClient.extractBestThumbnailUrl("", "https://img.cloud.189.cn/320", null, "https://img.cloud.189.cn/80"),
+        )
+        assertEquals(
+            "https://img.cloud.189.cn/160",
+            Cloud189TvClient.extractBestThumbnailUrl(null, "", "https://img.cloud.189.cn/160", "https://img.cloud.189.cn/80"),
+        )
+        assertNull(Cloud189TvClient.extractBestThumbnailUrl("", null, "not-a-url"))
     }
 }

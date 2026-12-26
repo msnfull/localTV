@@ -222,6 +222,7 @@ fun BufferingIndicatorOverlay(
     streamLabel: String?,
     showQuarkSwitchHint: Boolean,
     onSwitchToStreaming: (() -> Unit)? = null,
+    statusText: String = "正在缓冲",
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
@@ -251,7 +252,7 @@ fun BufferingIndicatorOverlay(
                     Column {
                         Text(
                             text = buildString {
-                                append("正在缓冲")
+                                append(statusText)
                                 if (!speedText.isNullOrBlank()) append("  ·  $speedText")
                             },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),

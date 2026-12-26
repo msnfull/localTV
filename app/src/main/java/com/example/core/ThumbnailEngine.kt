@@ -352,7 +352,9 @@ class ThumbnailEngine(private val context: Context) {
                 )
             if (isQuark) {
                 reqBuilder.header("Referer", "https://pan.quark.cn/")
-            } else if (!isCloud189 && WebDavClient.isSameOrigin(imageUrl, sourceUriString)) {
+            } else if (isCloud189) {
+                reqBuilder.header("Referer", "https://cloud.189.cn/")
+            } else if (WebDavClient.isSameOrigin(imageUrl, sourceUriString)) {
                 authHeaderProvider?.invoke(sourceUriString)?.let { reqBuilder.header("Authorization", it) }
             }
             WebDavClient.httpClient.newCall(reqBuilder.build()).execute().use { resp ->

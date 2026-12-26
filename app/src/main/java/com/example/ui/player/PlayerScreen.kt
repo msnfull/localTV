@@ -169,8 +169,10 @@ fun PlayerScreen(
     val bytesTransferredCounter = remember { AtomicLong(0L) }
     var networkSpeedBytesPerSec by remember { mutableLongStateOf(0L) }
     var isBuffering by remember { mutableStateOf(false) }
+    var isResolvingStream by remember { mutableStateOf(false) }
     var showBufferingOverlay by remember { mutableStateOf(false) }
     var activeStreamLabel by remember { mutableStateOf<String?>(null) }
+    var prefetchedNextKey by remember { mutableStateOf<String?>(null) }
     var quarkMethodOverride by remember(session, currentIndex) { mutableStateOf<String?>(null) }
     var activeIsQuarkStreaming by remember { mutableStateOf(false) }
     val transferListener = remember {
@@ -273,11 +275,12 @@ fun PlayerScreen(
     val exoPlayer = remember {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                30_000, // minBufferMs：提前缓冲更多，降低网盘波动卡顿
-                90_000, // maxBufferMs
-                2_500,  // bufferForPlaybackMs
-                5_000,  // bufferForPlaybackAfterRebufferMs
+                20_000, // minBufferMs：保留 20s 缓冲垫，降低网盘波动卡顿
+                90_000, // maxBufferMs：起播后尽量多预缓存
+                1_000,  // bufferForPlaybackMs：首帧 1s 即起播，缩短天翼等网盘等待
+                2_500,  // bufferForPlaybackAfterRebufferMs：拖动或卡顿后更快恢复
             )
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(
             context,
@@ -492,11 +495,19 @@ fun PlayerScreen(
             isQuarkEntry ||
             isCloud189Entry
         activeStreamLabel = null
+        isResolvingStream = false
         networkSpeedBytesPerSec = 0L
         bytesTransferredCounter.set(0L)
         if (isRemote) {
+            isResolvingStream = true
             resolveStreamJob = scope.launch {
-                val resolved = repository.resolvePlayableStream(entry.uriString, quarkMethodOverride)
+                val resolved = try {
+                    repository.resolvePlayableStream(entry.uriString, quarkMethodOverride)
+                } finally {
+                    if (latestSession.playlist.getOrNull(currentIndex)?.key == entry.key) {
+                        isResolvingStream = false
+                    }
+                }
                 if (latestSession.playlist.getOrNull(currentIndex)?.key != entry.key) return@launch
                 if (!resolved.url.startsWith("http://", true) && !resolved.url.startsWith("https://", true)) {
                     showHint("无法获取播放地址，请在「存储空间」检查账号或密码", 5000L)
@@ -504,14 +515,16 @@ fun PlayerScreen(
                 }
                 activeStreamLabel = resolved.streamLabel
                 activeIsQuarkStreaming = resolved.streamLabel?.contains("转码") == true
+                val mergedHeaders = buildMap {
+                    put("Accept-Encoding", "identity")
+                    putAll(resolved.headers)
+                }
                 val httpFactory = DefaultHttpDataSource.Factory()
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(10_000)
-                    .setReadTimeoutMs(25_000)
+                    .setConnectTimeoutMs(8_000)
+                    .setReadTimeoutMs(20_000)
+                    .setDefaultRequestProperties(mergedHeaders)
                     .setTransferListener(transferListener)
-                if (resolved.headers.isNotEmpty()) {
-                    httpFactory.setDefaultRequestProperties(resolved.headers)
-                }
                 val source = ProgressiveMediaSource.Factory(httpFactory)
                     .createMediaSource(MediaItem.fromUri(resolved.url))
                 exoPlayer.setMediaSource(source, resumeMs)
@@ -593,6 +606,16 @@ fun PlayerScreen(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    val nextEntry = latestSession.playlist.getOrNull(currentIndex + 1)
+                    if (nextEntry != null &&
+                        nextEntry.uriString.startsWith("cloud189://", ignoreCase = true) &&
+                        prefetchedNextKey != nextEntry.key
+                    ) {
+                        prefetchedNextKey = nextEntry.key
+                        scope.launch {
+                            runCatching { repository.prefetchCloud189Stream(nextEntry.uriString) }
+                        }
+                    }
                 } else if (playbackState == Player.STATE_ENDED) {
                     val sess = latestSession
                     val entry = sess.playlist.getOrNull(currentIndex)
@@ -634,7 +657,11 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                showHint("无法播放：${error.errorCodeName}（可能是设备不支持该编码）", 6000L)
+                val entry = latestSession.playlist.getOrNull(currentIndex)
+                if (entry != null && entry.uriString.startsWith("cloud189://", ignoreCase = true)) {
+                    repository.invalidateCloud189StreamCache(entry.uriString)
+                }
+                showHint("无法播放：${error.errorCodeName}（可能是设备不支持该编码或直链已失效）", 6000L)
             }
         }
         exoPlayer.addListener(listener)
@@ -669,9 +696,11 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(isBuffering) {
-        if (isBuffering) {
-            delay(450L)
+    LaunchedEffect(isBuffering, isResolvingStream) {
+        if (isResolvingStream) {
+            showBufferingOverlay = true
+        } else if (isBuffering) {
+            delay(300L)
             showBufferingOverlay = true
         } else {
             showBufferingOverlay = false
@@ -689,7 +718,7 @@ fun PlayerScreen(
             }
             val now = System.currentTimeMillis()
             val elapsedMs = now - lastSpeedSampleAt
-            if (elapsedMs >= 1000L) {
+            if (elapsedMs >= 600L) {
                 val bytes = bytesTransferredCounter.getAndSet(0L)
                 networkSpeedBytesPerSec = (bytes * 1000L) / elapsedMs
                 lastSpeedSampleAt = now
@@ -1122,11 +1151,13 @@ fun PlayerScreen(
         }
 
         val isCurrentQuark = currentEntry?.uriString?.startsWith("quark://", ignoreCase = true) == true
+        val isCurrentCloud189 = currentEntry?.uriString?.startsWith("cloud189://", ignoreCase = true) == true
         val isCurrentRemote = isCurrentQuark ||
+            isCurrentCloud189 ||
             currentEntry?.uriString?.startsWith("alist://", ignoreCase = true) == true ||
             currentEntry?.uriString?.startsWith("http://", ignoreCase = true) == true ||
             currentEntry?.uriString?.startsWith("https://", ignoreCase = true) == true
-        val speedText = if (isCurrentRemote && (networkSpeedBytesPerSec > 0L || showBufferingOverlay)) {
+        val speedText = if (isCurrentRemote && !isResolvingStream && (networkSpeedBytesPerSec > 0L || showBufferingOverlay)) {
             formatTransferSpeed(networkSpeedBytesPerSec)
         } else null
         val toggleQuarkMode: () -> Unit = {
@@ -1145,7 +1176,8 @@ fun PlayerScreen(
             visible = showBufferingOverlay && gestureHud == null && !showDrawer && activePanel == null,
             speedText = speedText,
             streamLabel = activeStreamLabel,
-            showQuarkSwitchHint = isCurrentQuark && !activeIsQuarkStreaming && networkSpeedBytesPerSec < 600 * 1024L,
+            statusText = if (isResolvingStream) "正在解析播放地址" else "正在缓冲",
+            showQuarkSwitchHint = isCurrentQuark && !activeIsQuarkStreaming && !isResolvingStream && networkSpeedBytesPerSec < 600 * 1024L,
             onSwitchToStreaming = if (isCurrentQuark && !activeIsQuarkStreaming) toggleQuarkMode else null,
             modifier = Modifier.align(Alignment.Center),
         )

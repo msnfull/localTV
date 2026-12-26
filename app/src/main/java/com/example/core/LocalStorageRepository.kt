@@ -608,6 +608,18 @@ class LocalStorageRepository(private val context: Context) {
         resolvePlayableStreamBlocking(uriString, quarkMethodOverride)
     }
 
+    suspend fun prefetchCloud189Stream(uriString: String) = withContext(Dispatchers.IO) {
+        if (!uriString.startsWith("cloud189://", ignoreCase = true)) return@withContext
+        val (accountId, nodeId) = Cloud189TvClient.parseUri(uriString) ?: return@withContext
+        val account = getStorageAccount(accountId) ?: return@withContext
+        Cloud189TvClient.resolveStreamBlocking(account, nodeId)
+    }
+
+    fun invalidateCloud189StreamCache(uriString: String) {
+        val (accountId, nodeId) = Cloud189TvClient.parseUri(uriString) ?: return
+        Cloud189TvClient.invalidateStreamCache(accountId, nodeId)
+    }
+
     fun removeSafSource(uriString: String) {
         val removed = loadSavedSources().firstOrNull { it.uriString == uriString }
         // 若是远程存储账号的根卡片，则联动清理存储空间账号

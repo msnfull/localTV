@@ -137,6 +137,7 @@ object Cloud189TvClient {
 
     private const val PAGE_SIZE = 200
     private const val MAX_PAGES = 10
+    internal const val ICON_OPTION_THUMB = "15"
 
     internal enum class ApiAuthMode {
         PC_LEGACY_HMAC,
@@ -156,8 +157,16 @@ object Cloud189TvClient {
             .build()
     }
 
+    private data class CachedStream(
+        val stream: ResolvedStream,
+        val expiresAtMs: Long,
+    )
+
+    private const val STREAM_CACHE_TTL_MS = 4 * 60 * 1000L
+
     private val sessionCache = ConcurrentHashMap<String, Cloud189Session>()
     private val preferredAuthMode = ConcurrentHashMap<String, ApiAuthMode>()
+    private val streamUrlCache = ConcurrentHashMap<String, CachedStream>()
 
     @Volatile
     var onTokenRefreshed: ((accountId: String, session: Cloud189Session) -> Unit)? = null
@@ -171,11 +180,20 @@ object Cloud189TvClient {
     private fun authModeCacheKey(accountId: String, useFamilyKey: Boolean): String =
         "$accountId:${if (useFamilyKey) "f" else "p"}"
 
+    private fun streamCacheKey(accountId: String, nodeId: String): String =
+        "$accountId|${nodeId.trim()}"
+
+    fun invalidateStreamCache(accountId: String, nodeId: String) {
+        streamUrlCache.remove(streamCacheKey(accountId, nodeId))
+    }
+
     fun clearSession(accountId: String) {
         sessionCache.remove(accountId)
         preferredAuthMode.remove(accountId)
         preferredAuthMode.remove(authModeCacheKey(accountId, useFamilyKey = false))
         preferredAuthMode.remove(authModeCacheKey(accountId, useFamilyKey = true))
+        val prefix = "$accountId|"
+        streamUrlCache.keys.removeAll { it.startsWith(prefix) }
     }
 
     // ---------------- URI 编解码 ----------------
@@ -293,6 +311,12 @@ object Cloud189TvClient {
 
     fun normalizeDownloadUrl(raw: String): String =
         raw.trim().replace("&amp;", "&")
+
+    internal fun extractBestThumbnailUrl(vararg candidates: String?): String? =
+        candidates
+            .asSequence()
+            .mapNotNull { it?.let(::normalizeDownloadUrl) }
+            .firstOrNull { it.startsWith("http://", true) || it.startsWith("https://", true) }
 
     private fun buildQrContent(uuid: String): String {
         val trimmed = uuid.trim()
@@ -1186,6 +1210,7 @@ object Cloud189TvClient {
             val params = buildList {
                 if (isFamily) add("familyId" to familyId!!)
                 add("folderId" to folderId)
+                add("iconOption" to ICON_OPTION_THUMB)
                 add("mediaType" to "0")
                 add("orderBy" to "filename")
                 add("descending" to "false")
@@ -1228,8 +1253,12 @@ object Cloud189TvClient {
                     if (id.isEmpty() || name.isEmpty()) continue
                     val size = f.optLong("size", f.optLong("fileSize", 0L))
                     val iconObj = f.optJSONObject("icon")
-                    val thumb = iconObj?.optString("largeUrl")?.takeIf { it.startsWith("http", true) }
-                        ?: iconObj?.optString("smallUrl")?.takeIf { it.startsWith("http", true) }
+                    val thumb = extractBestThumbnailUrl(
+                        iconObj?.optString("max600"),
+                        iconObj?.optString("largeUrl"),
+                        iconObj?.optString("mediumUrl"),
+                        iconObj?.optString("smallUrl"),
+                    )
                     val node = if (isFamily) familyNodeId(familyId!!, id) else personalNodeId(id)
                     items.add(
                         Cloud189ChildItem(
@@ -1239,7 +1268,7 @@ object Cloud189TvClient {
                             isDirectory = false,
                             sizeBytes = size,
                             lastModified = parseTimeMs(f.optString("lastOpTime").ifBlank { f.optString("createDate") }),
-                            thumbnailUrl = thumb?.replace("&amp;", "&"),
+                            thumbnailUrl = thumb,
                         )
                     )
                     pageAdded++
@@ -1257,7 +1286,19 @@ object Cloud189TvClient {
 
     // ---------------- 直链解析 ----------------
 
-    fun resolveStreamBlocking(account: StorageAccount, nodeId: String): ResolvedStream? {
+    fun resolveStreamBlocking(
+        account: StorageAccount,
+        nodeId: String,
+        forceRefresh: Boolean = false,
+    ): ResolvedStream? {
+        val cacheKey = streamCacheKey(account.id, nodeId)
+        if (!forceRefresh) {
+            val now = System.currentTimeMillis()
+            streamUrlCache[cacheKey]?.let { cached ->
+                if (cached.expiresAtMs > now) return cached.stream
+                streamUrlCache.remove(cacheKey, cached)
+            }
+        }
         val (path, params, isFamily) = when (val node = parseNode(nodeId)) {
             is Cloud189Node.Personal -> Triple(
                 "/open/file/getFileDownloadUrl.action",
@@ -1290,7 +1331,12 @@ object Cloud189TvClient {
                 "User-Agent" to USER_AGENT,
             ),
             streamLabel = "天翼原画直链",
-        )
+        ).also { resolved ->
+            streamUrlCache[cacheKey] = CachedStream(
+                stream = resolved,
+                expiresAtMs = System.currentTimeMillis() + STREAM_CACHE_TTL_MS,
+            )
+        }
     }
 
     private fun parseTimeMs(raw: String?): Long {
