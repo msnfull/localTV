@@ -8,6 +8,7 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLDecoder
@@ -122,6 +123,7 @@ object Cloud189TvClient {
     const val WEB_BASE = "https://cloud.189.cn"
     const val AUTH_BASE = "https://open.e.189.cn"
     const val APP_ID_PC = "8025431004"
+    const val APP_KEY_OPEN = "600100422"
     const val APP_KEY_TV = "600100885"
     const val CLIENT_TYPE_LOGIN = "10020"
     const val CLIENT_TYPE_PC = "TELEPC"
@@ -136,7 +138,23 @@ object Cloud189TvClient {
     private const val PAGE_SIZE = 200
     private const val MAX_PAGES = 10
 
+    internal enum class ApiAuthMode {
+        PC_LEGACY_HMAC,
+        OPEN_HMAC,
+        OPEN_MD5_WEB,
+        OPEN_MD5_PC,
+    }
+
+    private val apiClient: OkHttpClient by lazy {
+        WebDavClient.httpClient.newBuilder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val sessionCache = ConcurrentHashMap<String, Cloud189Session>()
+    private val preferredAuthMode = ConcurrentHashMap<String, ApiAuthMode>()
 
     @Volatile
     var onTokenRefreshed: ((accountId: String, session: Cloud189Session) -> Unit)? = null
@@ -149,6 +167,7 @@ object Cloud189TvClient {
 
     fun clearSession(accountId: String) {
         sessionCache.remove(accountId)
+        preferredAuthMode.remove(accountId)
     }
 
     // ---------------- URI 编解码 ----------------
@@ -208,7 +227,7 @@ object Cloud189TvClient {
     // ---------------- 签名工具 ----------------
 
     fun rfc1123Date(timeMs: Long = System.currentTimeMillis()): String {
-        val sdf = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss z", Locale.US)
+        val sdf = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
         sdf.timeZone = TimeZone.getTimeZone("GMT")
         return sdf.format(Date(timeMs))
     }
@@ -234,6 +253,19 @@ object Cloud189TvClient {
     ): String {
         val canonical = "SessionKey=$sessionKey&Operate=${method.uppercase(Locale.US)}&RequestURI=$requestUri&Date=$dateHeader"
         return hmacSha1Hex(canonical, sessionSecret)
+    }
+
+    fun signOpenApiParams(
+        queryParams: List<Pair<String, String>>,
+        timestampMs: Long,
+        appKey: String,
+    ): String {
+        val sorted = sortedMapOf<String, String>()
+        queryParams.forEach { (k, v) -> sorted[k] = v }
+        sorted["Timestamp"] = timestampMs.toString()
+        sorted["AppKey"] = appKey
+        val canonical = sorted.entries.joinToString("&") { "${it.key}=${it.value}" }
+        return md5Hex(canonical)
     }
 
     fun normalizeDownloadUrl(raw: String): String =
@@ -821,38 +853,126 @@ object Cloud189TvClient {
             lower.contains("invalid_session")
     }
 
+    private fun isSignatureOrDateError(resp: SignedResponse): Boolean {
+        if (resp.code == 404) return true
+        val lower = resp.body.lowercase(Locale.ROOT)
+        return lower.contains("date/signature") ||
+            lower.contains("invalidsignature") ||
+            lower.contains("signature") && lower.contains("null") ||
+            lower.contains("signature is invalid") ||
+            lower.contains("signature error") ||
+            lower.contains("invalid_signature") ||
+            lower.contains("timestamp") && (lower.contains("null") || lower.contains("invalid"))
+    }
+
     private fun executeSignedGet(
         sessionKey: String,
         sessionSecret: String,
-        requestPath: String,
+        accessToken: String,
+        openRequestPath: String,
         queryParams: List<Pair<String, String>>,
+        mode: ApiAuthMode,
     ): SignedResponse {
-        val dateHeader = rfc1123Date()
-        val sig = signSessionRequest(
-            sessionKey = sessionKey,
-            sessionSecret = sessionSecret,
-            method = "GET",
-            requestUri = requestPath,
-            dateHeader = dateHeader,
-        )
-        val queryString = queryParams.joinToString("&") { (k, v) ->
+        val requestPath = when (mode) {
+            ApiAuthMode.PC_LEGACY_HMAC -> openRequestPath.removePrefix("/open")
+            else -> openRequestPath
+        }
+        val effectiveParams = buildList {
+            addAll(queryParams)
+            if (mode == ApiAuthMode.OPEN_MD5_WEB || mode == ApiAuthMode.OPEN_MD5_PC) {
+                if (none { it.first.equals("noCache", true) }) {
+                    add("noCache" to Math.random().toString())
+                }
+            }
+        }
+        val queryString = effectiveParams.joinToString("&") { (k, v) ->
             "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
         }
         val url = if (queryString.isEmpty()) "$API_BASE$requestPath" else "$API_BASE$requestPath?$queryString"
-        val req = Request.Builder()
+
+        val reqBuilder = Request.Builder()
             .url(url)
             .get()
             .header("Accept", "application/json;charset=UTF-8")
-            .header("Sign-Type", "1")
-            .header("Date", dateHeader)
-            .header("Signature", sig)
-            .header("SessionKey", sessionKey)
             .header("X-Request-ID", UUID.randomUUID().toString())
             .header("User-Agent", USER_AGENT)
-            .build()
-        return WebDavClient.httpClient.newCall(req).execute().use { resp ->
+
+        when (mode) {
+            ApiAuthMode.PC_LEGACY_HMAC -> {
+                val dateHeader = rfc1123Date()
+                val sig = signSessionRequest(
+                    sessionKey = sessionKey,
+                    sessionSecret = sessionSecret,
+                    method = "GET",
+                    requestUri = requestPath,
+                    dateHeader = dateHeader,
+                )
+                reqBuilder
+                    .header("Date", dateHeader)
+                    .header("X-Request-Date", dateHeader)
+                    .header("Signature", sig)
+                    .header("SessionKey", sessionKey)
+            }
+            ApiAuthMode.OPEN_HMAC -> {
+                val dateHeader = rfc1123Date()
+                val sig = signSessionRequest(
+                    sessionKey = sessionKey,
+                    sessionSecret = sessionSecret,
+                    method = "GET",
+                    requestUri = requestPath,
+                    dateHeader = dateHeader,
+                )
+                reqBuilder
+                    .header("Sign-Type", "1")
+                    .header("Date", dateHeader)
+                    .header("X-Request-Date", dateHeader)
+                    .header("Signature", sig)
+                    .header("SessionKey", sessionKey)
+            }
+            ApiAuthMode.OPEN_MD5_WEB, ApiAuthMode.OPEN_MD5_PC -> {
+                val ts = System.currentTimeMillis()
+                val appKey = if (mode == ApiAuthMode.OPEN_MD5_WEB) APP_KEY_OPEN else APP_ID_PC
+                val sig = signOpenApiParams(effectiveParams, ts, appKey)
+                val dateHeader = rfc1123Date(ts)
+                reqBuilder
+                    .header("Sign-Type", "1")
+                    .header("Timestamp", ts.toString())
+                    .header("AppKey", appKey)
+                    .header("Date", dateHeader)
+                    .header("X-Request-Date", dateHeader)
+                    .header("Signature", sig)
+                    .header("SessionKey", sessionKey)
+                    .apply {
+                        if (accessToken.isNotBlank()) header("Accesstoken", accessToken)
+                    }
+            }
+        }
+
+        return apiClient.newCall(reqBuilder.build()).execute().use { resp ->
             SignedResponse(resp.code, resp.body?.string().orEmpty())
         }
+    }
+
+    private fun parseApiErrorMessage(raw: String): String {
+        val errJson = runCatching { JSONObject(raw) }.getOrNull()
+        if (errJson != null) {
+            val resCode = errJson.optString("res_code").ifBlank { errJson.optString("errorCode") }
+            val msg = errJson.optString("res_message")
+                .ifBlank { errJson.optString("errorMsg") }
+                .ifBlank { errJson.optString("msg") }
+                .ifBlank { errJson.optString("message") }
+            if (msg.isNotBlank()) return msg
+            if (resCode.isNotBlank() && resCode != "0") return "错误码 $resCode"
+        }
+        return extractSessionError(raw)
+    }
+
+    private fun isSuccessJson(json: JSONObject): Boolean {
+        val resCode = json.optString("res_code", "0")
+        val errorCode = json.optString("errorCode", "")
+        val okRes = resCode.isEmpty() || resCode == "0"
+        val okErr = errorCode.isEmpty() || errorCode == "0"
+        return okRes && okErr
     }
 
     private fun callWithAutoRefresh(
@@ -861,8 +981,8 @@ object Cloud189TvClient {
         requestPath: String,
         queryParams: List<Pair<String, String>>,
     ): Result<JSONObject> {
-        val session = resolveActiveSession(account)
-            ?: return Result.failure(IllegalStateException("天翼云盘会话已失效，请重新扫码登录"))
+        var session = resolveActiveSession(account)
+            ?: return Result.failure(IllegalStateException("天翼云盘会话已失效，请重新登录"))
 
         fun pickKey(s: Cloud189Session): Pair<String, String> =
             if (useFamilyKey && s.familySessionKey.isNotBlank() && s.familySessionSecret.isNotBlank()) {
@@ -871,39 +991,50 @@ object Cloud189TvClient {
                 s.sessionKey to s.sessionSecret
             }
 
-        val (k1, s1) = pickKey(session)
-        var resp = executeSignedGet(k1, s1, requestPath, queryParams)
-        if (isSessionInvalid(resp)) {
-            val refreshed = tryRefreshSession(account, session)
-            if (refreshed != null) {
-                val (k2, s2) = pickKey(refreshed)
-                resp = executeSignedGet(k2, s2, requestPath, queryParams)
+        val preferred = preferredAuthMode[account.id]
+        val orderedModes = buildList {
+            if (preferred != null) add(preferred)
+            ApiAuthMode.entries.forEach { if (it != preferred) add(it) }
+        }
+
+        var lastResp: SignedResponse? = null
+        var lastError: String? = null
+
+        for (mode in orderedModes) {
+            val (k1, s1) = pickKey(session)
+            var resp = executeSignedGet(k1, s1, session.accessToken, requestPath, queryParams, mode)
+            if (isSessionInvalid(resp)) {
+                val refreshed = tryRefreshSession(account, session)
+                if (refreshed != null) {
+                    session = refreshed
+                    val (k2, s2) = pickKey(session)
+                    resp = executeSignedGet(k2, s2, session.accessToken, requestPath, queryParams, mode)
+                }
+            }
+            lastResp = resp
+
+            if (resp.code in 200..299) {
+                val json = runCatching { JSONObject(resp.body) }.getOrNull()
+                if (json != null && isSuccessJson(json)) {
+                    preferredAuthMode[account.id] = mode
+                    return Result.success(json)
+                }
+                val errMsg = parseApiErrorMessage(resp.body)
+                lastError = errMsg.ifBlank { "天翼云盘返回格式异常" }
+                if (!isSignatureOrDateError(resp)) {
+                    return Result.failure(IllegalStateException(formatLoginError(lastError)))
+                }
+            } else {
+                val errMsg = parseApiErrorMessage(resp.body)
+                lastError = errMsg.ifBlank { "天翼云盘请求失败（HTTP ${resp.code}）" }
+                if (!isSignatureOrDateError(resp)) {
+                    return Result.failure(IllegalStateException(formatLoginError(lastError)))
+                }
             }
         }
-        if (resp.code !in 200..299) {
-            val errJson = runCatching { JSONObject(resp.body) }.getOrNull()
-            val msg = errJson?.optString("res_message")
-                ?.ifBlank { errJson.optString("errorMsg") }
-                ?.ifBlank { errJson.optString("msg") }
-                .orEmpty()
-            return Result.failure(
-                IllegalStateException(
-                    if (msg.isNotBlank()) formatLoginError(msg)
-                    else "天翼云盘请求失败（HTTP ${resp.code}）"
-                )
-            )
-        }
-        return runCatching {
-            val json = JSONObject(resp.body)
-            val resCode = json.optString("res_code", "0")
-            if (resCode.isNotEmpty() && resCode != "0") {
-                val msg = json.optString("res_message")
-                    .ifBlank { json.optString("errorMsg") }
-                    .ifBlank { "错误码 $resCode" }
-                error(formatLoginError(msg))
-            }
-            json
-        }
+
+        val fallback = lastError ?: lastResp?.let { "天翼云盘请求失败（HTTP ${it.code}）" } ?: "天翼云盘请求失败"
+        return Result.failure(IllegalStateException(formatLoginError(fallback)))
     }
 
     // ---------------- 连接测试 & 目录列表 ----------------

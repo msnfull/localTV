@@ -540,5 +540,19 @@ class LocalTvLogicTest {
         assertTrue(loginUrl.startsWith("https://cloud.189.cn/api/portal/unifyLoginForPC.action"))
         assertTrue(loginUrl.contains("appId=8025431004"))
         assertTrue(loginUrl.contains("timeStamp=12345"))
+
+        val dateStr = Cloud189TvClient.rfc1123Date(1766743200000L)
+        assertTrue("Expected strict GMT suffix, got: $dateStr", dateStr.endsWith(" GMT"))
+
+        val openSig = Cloud189TvClient.signOpenApiParams(
+            queryParams = listOf("folderId" to "-11", "pageNum" to "1"),
+            timestampMs = 1700000000000L,
+            appKey = Cloud189TvClient.APP_KEY_OPEN,
+        )
+        assertEquals(
+            Cloud189TvClient.md5Hex("AppKey=600100422&Timestamp=1700000000000&folderId=-11&pageNum=1"),
+            openSig,
+        )
+        assertEquals(32, openSig.length)
     }
 }
